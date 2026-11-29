@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Icon QC — Word Solitaire</title>
+    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/legal.css" />
+    <style>
+      .qc-table { width: 100%; border-collapse: collapse; margin: 12px 0 24px; font-size: 13px; }
+      .qc-table th, .qc-table td { border-bottom: 1px solid var(--line); padding: 7px 6px; text-align: left; vertical-align: middle; }
+      .qc-table th { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
+      .qc-icon { width: 28px; height: 28px; object-fit: contain; vertical-align: middle; }
+      .qc-flag { color: #a33; font-weight: 800; }
+      .qc-dupe { background: #fff4e5; }
+      .qc-muted { color: var(--muted); }
+      .qc-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; }
+      .qc-summary b { color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="top">
+        <a class="brand" href="/">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M9 35h30l3-20-10 6-8-13-8 13-10-6 3 20Z" fill="currentColor" />
+            <rect x="9" y="38" width="30" height="4" rx="2" fill="currentColor" />
+          </svg>
+          Word Solitaire
+        </a>
+        <a class="play" href="/">Play</a>
+      </header>
+
+      <main class="card">
+        <p class="kicker">Icon QC</p>
+        <h1>Picture-card mapping</h1>
+        <p class="meta">Every word-to-icon mapping, with duplicate icons highlighted. Internal review page; noindex.</p>
+        <div class="qc-summary" id="qc-summary"></div>
+        <div id="qc-body"></div>
+      </main>
+
+      <footer class="footer">
+        <span>Word Solitaire · icon review</span>
+        <span class="footer-links">
+          <a href="/discord/">Discord</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="/terms/">Terms</a>
+          <a href="/credits/">Credits</a>
+          <a href="/">Play</a>
+        </span>
+      </footer>
+    </div>
+    <script type="module" src="/js/icon-qc.js"></script>
+  </body>
+</html>

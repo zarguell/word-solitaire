@@ -2,6 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "word-solitaire",
   "main": "worker/index.js",
+  "workers_dev": false,
   "compatibility_date": "2026-11-26",
   "assets": {
     "directory": "./public",

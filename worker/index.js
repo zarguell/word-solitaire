@@ -60,6 +60,7 @@ const PLAY_CUSTOM_ID = "ws:play";
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
 };
 
 function json(body, status = 200, extraHeaders = {}) {
@@ -110,6 +111,7 @@ function cleanName(value) {
   if (typeof value !== "string") return "";
   return value
     .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[*_~`[\]()#>|]/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 24);
@@ -133,14 +135,26 @@ function randomSessionToken() {
 async function readBodyText(request, cap) {
   const declared = Number(request.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > cap) return { tooLarge: true, text: null };
-  let text;
+  const reader = request.body?.getReader();
+  if (!reader) return { tooLarge: false, text: "" };
+  const decoder = new TextDecoder();
+  let text = "";
+  let total = 0;
   try {
-    text = await request.text();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > cap) {
+        await reader.cancel();
+        return { tooLarge: true, text: null };
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return { tooLarge: false, text: text + decoder.decode() };
   } catch {
     return { tooLarge: false, text: null };
   }
-  if (new TextEncoder().encode(text).length > cap) return { tooLarge: true, text: null };
-  return { tooLarge: false, text };
 }
 
 async function readJson(request, cap = MAX_JSON_BODY_BYTES) {
@@ -169,13 +183,13 @@ async function limited(db, subject, limit, now) {
       .first();
     return Number(row?.count ?? 0) > limit;
   } catch {
-    return false;
+    return true;
   }
 }
 
 async function ipSubject(request) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  return `ip:${(await sha256Hex(`ws-ip:${ip}`)).slice(0, 16)}`;
+  return `ip:${await sha256Hex(`ws-ip:${ip}`)}`;
 }
 
 function ephemeral(payload) {
@@ -376,6 +390,12 @@ async function postDailySummary(env, channelId, guildId, date) {
       .first();
     const players = Number(row?.players ?? 0);
     if (!players) return false;
+    const already = await env.DB.prepare(
+      "SELECT summary_at FROM channel_posts WHERE channel_id = ? AND date = ?",
+    )
+      .bind(channelId, date)
+      .first();
+    if (already?.summary_at) return true;
 
     const wins = Number(row?.wins ?? 0);
     const top = await env.DB.prepare(
@@ -476,6 +496,7 @@ async function postPlayerDaily(env, identity, date, won, movesLeft, movesUsed, p
 async function handleDailyResult(env, identity, now, body) {
   const { date, won } = body;
   if (!DATE_PATTERN.test(String(date || ""))) return badRequest("invalid_date");
+  if (new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) return badRequest("invalid_date");
   if (Math.abs(dayNumber(date) - dayNumber(utcDate(now))) > 1) return badRequest("stale_date");
   if (typeof won !== "boolean") return badRequest("invalid_result");
 
@@ -565,6 +586,7 @@ async function handleProgress(env, identity, now, body) {
     return unavailable();
   }
   const before = Number(previous?.level ?? 0);
+  if (level > before + 1) return badRequest("invalid_level");
   if (level <= before) {
     if (identity.name) {
       await db
@@ -688,9 +710,9 @@ async function handleToken(request, env, now) {
       }
       return json({ error: "discord_unavailable" }, 502);
     }
-    if (!(await hasRecentLaunch(env, user.id, guildId, channelId, now))) {
-      return json({ error: "forbidden" }, 403);
-    }
+  }
+  if (!(await hasRecentLaunch(env, user.id, guildId || "", channelId || "", now))) {
+    return json({ error: "forbidden" }, 403);
   }
 
   const db = env.DB;

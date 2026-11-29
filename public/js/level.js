@@ -6,6 +6,16 @@
 import { CATEGORIES, CATEGORY_BY_ID } from "./content.js";
 import { ICON_FILES } from "./icons.js";
 
+// Picture cards are a minority: only this share of mapped words renders its
+// icon, so most cards stay readable words. The choice is stable per word.
+export const PICTURE_RATE_PERCENT = 30;
+
+function pictureFor(word) {
+  const icon = ICON_FILES[word];
+  if (!icon) return null;
+  return hashString(`picture:${word}`) % 100 < PICTURE_RATE_PERCENT ? icon : null;
+}
+
 export const DAILY_EPOCH = Date.UTC(2026, 0, 1);
 export const DAY_MS = 86400000;
 
@@ -114,7 +124,7 @@ function makeCards(categories) {
     };
     category.words.forEach((word, index) => {
       const id = `w:${category.id}:${index}`;
-      cards[id] = { id, kind: "word", label: word, categoryId: category.id, theme: category.theme, icon: ICON_FILES[word] || null };
+      cards[id] = { id, kind: "word", label: word, categoryId: category.id, theme: category.theme, icon: pictureFor(word) };
     });
   }
   return cards;

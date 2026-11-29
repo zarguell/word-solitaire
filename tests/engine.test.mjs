@@ -148,7 +148,7 @@ test("revealing a face-down card is free", () => {
   assert.equal(result.state.movesLeft, 18);
 });
 
-test("same-category word runs move as one unit", () => {
+test("a same-category stack can be cherry-picked one card at a time", () => {
   const level = miniLevel();
   level.deal.tableau[1] = [
     { id: "w:a:0", up: true },
@@ -157,15 +157,15 @@ test("same-category word runs move as one unit", () => {
   level.maxMoves = 10;
   const state = createState(level);
   const run = getRun(level, state, 1, 0);
-  assert.equal(run.cards.length, 2);
+  assert.equal(run.cards.length, 1);
   const result = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 0 },
     to: { zone: "tableau", col: 2 },
   });
   assert.ok(result);
-  assert.equal(result.state.tableau[2].length, 2);
-  assert.equal(result.state.tableau[1].length, 0);
+  assert.equal(result.state.tableau[2].length, 1);
+  assert.equal(result.state.tableau[1].length, 1);
   assert.equal(result.state.movesUsed, 1);
 });
 
@@ -253,7 +253,7 @@ test("a word auto-moves into a column that was just freed", () => {
   assert.equal(result.state.tableau[2].length, 1);
 });
 
-test("a whole face-up run moves into a freed column", () => {
+test("one face-up card can be cherry-picked from a stack", () => {
   const level = miniLevel();
   const state = createState(level);
   state.tableau[1] = [
@@ -269,7 +269,8 @@ test("a whole face-up run moves into a freed column", () => {
   });
   const result = applyMove(level, state, move);
   assert.ok(result);
-  assert.deepEqual(result.state.tableau[2].map((card) => card.id), ["w:a:1", "w:a:0"]);
+  assert.deepEqual(result.state.tableau[2].map((card) => card.id), ["w:a:1"]);
+  assert.deepEqual(result.state.tableau[1].map((card) => card.id), ["w:a:0"]);
 });
 
 test("a face-up card above a different category moves alone", () => {

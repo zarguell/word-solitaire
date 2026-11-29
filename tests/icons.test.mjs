@@ -17,16 +17,23 @@ test("every mapped picture-card word exists and has a vendored icon", () => {
   }
 });
 
-test("word cards carry their icon mapping and category cards do not", () => {
+test("word cards use the curated mapping at the configured picture rate", () => {
   const level = buildLevel("endless", 1, {
     s: 123,
     m: 50,
     c: ["pets-dogs", "food-italian", "weather-storms"],
   });
   const cards = Object.values(level.cards);
-  const bark = cards.find((card) => card.kind === "word" && card.label === "Bark");
-  const pizza = cards.find((card) => card.kind === "word" && card.label === "Pizza");
-  assert.equal(bark?.icon, ICON_FILES.Bark);
-  assert.equal(pizza?.icon, ICON_FILES.Pizza);
+  let pictures = 0;
+  for (const card of cards.filter((card) => card.kind === "word")) {
+    if (card.icon) {
+      assert.equal(card.icon, ICON_FILES[card.label]);
+      pictures += 1;
+    } else {
+      assert.equal(card.icon, null);
+    }
+  }
+  assert.ok(pictures > 0, "expected at least one picture card");
+  assert.ok(pictures < cards.filter((card) => card.kind === "word").length, "expected words to outnumber pictures");
   for (const card of cards.filter((card) => card.kind === "cat")) assert.equal(card.icon, undefined);
 });

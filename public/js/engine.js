@@ -76,22 +76,18 @@ export function getRun(level, state, col, index) {
       categoryId: firstMeta.categoryId,
     };
   }
-  // Removing a run must leave a legal column behind: every card under it has
-  // to be a face-up word. A face-up card over a category card (the safe-deal
-  // shape) or a face-down card is not exposed and cannot be picked up.
+  // Cherry-picking is allowed: the grabbed face-up card travels alone, and
+  // whatever sits below it stays on the column. It must still be exposed, so a
+  // card over a category card (the safe-deal shape) or a face-down card cannot
+  // be lifted.
   const below = cards.slice(index + 1);
   if (below.some((card) => !card.up || meta(level, card.id).kind !== "word")) return null;
 
-  const run = [];
-  for (let i = index; i < cards.length; i += 1) {
-    const card = cards[i];
-    if (!card.up) break;
-    const info = meta(level, card.id);
-    if (info.kind !== "word" || info.categoryId !== firstMeta.categoryId) break;
-    run.push({ id: card.id, up: true });
-  }
-  if (!run.length) return null;
-  return { cards: run, startIndex: index, categoryId: firstMeta.categoryId };
+  return {
+    cards: [{ id: first.id, up: true }],
+    startIndex: index,
+    categoryId: firstMeta.categoryId,
+  };
 }
 
 export function canDropToFoundation(level, state, cards, slot) {

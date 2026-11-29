@@ -10,7 +10,15 @@ export class DiscordError extends Error {
 
 function apiBase(env) {
   const raw = env?.DISCORD_API_BASE;
-  if (typeof raw === "string" && raw) return raw.replace(/\/+$/, "");
+  if (typeof raw === "string" && raw) {
+    try {
+      const url = new URL(raw);
+      const local = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+      if (url.protocol === "https:" || local) return url.toString().replace(/\/+$/, "");
+    } catch {
+      /* fall through to production */
+    }
+  }
   return "https://discord.com/api/v10";
 }
 
