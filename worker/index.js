@@ -679,6 +679,26 @@ async function handleProgress(env, identity, now, body) {
   return json({ ok: true, level, milestone });
 }
 
+/**
+ * Read the caller's endless progress. The client keeps a copy in localStorage,
+ * but that is per-origin and per-device: the Discord Activity and the web site
+ * do not share it, and a cleared cache or a new device starts blank. Without
+ * this endpoint a signed-in player could only ever see local state, which is
+ * how a level-10 climb appeared as "Level 1".
+ */
+async function handleProgressRead(env, identity) {
+  let row = null;
+  try {
+    row = await env.DB.prepare("SELECT level FROM progress WHERE player_hash = ?")
+      .bind(identity.playerHash)
+      .first();
+  } catch {
+    return unavailable();
+  }
+  const level = Number(row?.level ?? 0);
+  return json({ ok: true, level: level > 0 ? level + 1 : 1, cleared: level });
+}
+
 /* -------------------------------------------------------- api: token/session */
 
 async function handleToken(request, env, now) {
@@ -1037,6 +1057,14 @@ async function handleApi(request, env, ctx) {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     if (disabled) return json({ error: "unavailable" }, 503);
     return handleToken(request, env, Date.now());
+  }
+
+  if (pathname === "/api/progress" && request.method === "GET") {
+    const identity = await identityFromRequest(request, env, null);
+    if (!identity) {
+      return request.headers.get("authorization") ? json({ error: "unauthorized" }, 401) : badRequest("invalid_player");
+    }
+    return handleProgressRead(env, identity);
   }
 
   if (pathname === "/api/daily/result" || pathname === "/api/progress") {

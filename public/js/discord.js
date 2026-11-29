@@ -28,9 +28,13 @@ export function isDiscordActivity(locationLike = globalThis.location) {
   }
 }
 
+// localStorage, not sessionStorage: an Activity reload (or reopening the
+// activity) starts a new session storage, which forced a fresh OAuth handshake
+// every time and left the first writes racing the token. The token is scoped to
+// this origin and expires on its own (CACHE_TTL_MS).
 function readCache() {
   try {
-    const raw = sessionStorage.getItem(CACHE_KEY);
+    const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return null;
     const value = JSON.parse(raw);
     if (!value || typeof value.token !== "string" || !value.user?.id || typeof value.at !== "number") return null;
@@ -43,7 +47,7 @@ function readCache() {
 
 function writeCache(value) {
   try {
-    sessionStorage.setItem(CACHE_KEY, JSON.stringify(value));
+    localStorage.setItem(CACHE_KEY, JSON.stringify(value));
   } catch {
     /* storage is an optimization here */
   }

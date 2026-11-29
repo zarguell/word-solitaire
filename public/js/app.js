@@ -239,6 +239,36 @@ function tickHome() {
   if (S.view === "home") refreshHome();
 }
 
+/**
+ * Pull the account's endless progress and adopt it when it is ahead of this
+ * device. Progress is per Discord account on the server and per origin in
+ * localStorage, so a fresh Activity session or a new device would otherwise
+ * start the climb over at level 1 even though the server remembers more.
+ */
+async function syncProgress() {
+  if (!S.discord?.token) return;
+  try {
+    const response = await fetch("/api/progress", {
+      headers: { authorization: `Bearer ${S.discord.token}` },
+      cache: "no-store",
+    });
+    if (!response.ok) return;
+    const data = await response.json();
+    const serverLevel = Math.max(1, Number(data?.level) || 1);
+    const localLevel = Math.max(1, Number(S.endless?.level) || 1);
+    if (serverLevel <= localLevel) return;
+    S.endless = {
+      ...S.endless,
+      level: serverLevel,
+      max: Math.max(Number(S.endless?.max) || 0, serverLevel - 1),
+    };
+    store.write("endless", S.endless);
+    refreshHome();
+  } catch {
+    /* offline: keep the local climb */
+  }
+}
+
 /* ------------------------------------------------------------------ start */
 
 function startDaily() {
@@ -1230,7 +1260,10 @@ async function boot() {
     .then((context) => {
       S.discord = context;
       updateDiscordChip();
-      if (context) refreshHome();
+      if (context) {
+        refreshHome();
+        syncProgress();
+      }
       else if (S.inDiscord) toast("Discord sign-in failed — playing as a guest", 4200);
       return context;
     })

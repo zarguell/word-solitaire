@@ -463,3 +463,57 @@ test("a storage error in the rate limiter does not reject the result", async () 
 
   assert.equal(response.status, 200);
 });
+
+test("progress can be read back for a signed-in player", async () => {
+  // A climb lives on the server, so the client must be able to fetch it after a
+  // reload instead of showing whatever this device's localStorage happens to
+  // hold. Without this the Activity reported "Level 1" for a level-10 climb.
+  const token = "a".repeat(64);
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              calls.push({ sql, args });
+              if (sql.includes("FROM sessions")) {
+                return {
+                  discord_id: "318894381551845388",
+                  guild_id: "g1",
+                  channel_id: "c1",
+                  expires_at: Date.now() + 60000,
+                  username: "chuckieeeee",
+                  avatar: null,
+                };
+              }
+              if (sql.includes("FROM progress")) return { level: 10 };
+              return null;
+            },
+            async run() {
+              return { success: true };
+            },
+            async all() {
+              return { results: [] };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const response = await worker.fetch(
+    new Request("https://word-solitaire.sechostlab.com/api/progress", {
+      method: "GET",
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    { DB: db },
+    {},
+  );
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.cleared, 10);
+  // The client plays the next uncleared level.
+  assert.equal(data.level, 11);
+});
