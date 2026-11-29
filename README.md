@@ -26,9 +26,10 @@ tableau columns.
   tableau or waste to an empty foundation slot. That opens the category at 0 of N.
 - **Word cards** are dragged onto the open category whose words they belong to.
   At N of N the category clears and the slot frees up. A wrong drop is free: the
-  card shakes and snaps back. Some word cards render a Twemoji icon instead of
-  the word; the label stays as the card's accessible name and tooltip, and the
-  card plays exactly like a text word card.
+  card shakes and snaps back. Any exposed face-up card can be picked up alone,
+  even from the middle of a stack; the cards under it stay put. A minority of
+  mapped words (30%) render a Twemoji icon instead of the word; the label stays
+  as the card's accessible name and tooltip, and the card plays like a text card.
 - Word cards of the same category stack at the bottom of a tableau column and
   move as one drag unit (one move). A column that loses its last exposed card
   flips the next face-down card for free.
@@ -63,7 +64,7 @@ counted in the global daily totals. Only Discord players get channel posts.
 | Game engine | `public/js/engine.js` | Pure reducer: `applyMove` returns a new state, plus an A* solver for precomputation. No DOM. |
 | Level builder | `public/js/level.js` | Seeded PRNG, category selection, dealing, solvable-by-construction fallback. |
 | Content bank | `public/js/content.js` | 60+ categories in 13 themes, 4-6 words each, stable ids. |
-| Picture cards | `public/js/icons.js`, `public/icons/twemoji/` | 4,009 vendored Twemoji SVGs (CC BY 4.0); word -> icon map; 302 of 304 unique words mapped. |
+| Picture cards | `public/js/icons.js`, `public/icons/twemoji/`, `public/icon-qc/` | 4,009 vendored Twemoji SVGs (CC BY 4.0); 302 of 304 words mapped, but only 30% of mapped cards render the icon. `/icon-qc/` lists every mapping, same-category duplicate icons and coverage. |
 | UI | `public/js/app.js`, `public/styles.css` | Vanilla ES modules, pointer drag + tap-to-move, local save. |
 | Activity auth | `public/js/discord.js` + `public/vendor/embedded-app-sdk.js` | Discord SDK handshake, code exchange, session token. |
 | Level manifest | `public/data/levels.json` | 1,096 dailies + 500 endless levels, every natural board solver-checked. |
@@ -234,7 +235,8 @@ solver baseline and move budget per tier, opening choices, how a simple greedy
 player fares inside the budget, whether the optimal first move has winnable
 alternatives, and content variety (category reuse, consecutive-day overlap,
 duplicate word labels, word lengths, picture-card coverage). It is read-only and
-not part of the build.
+not part of the build. For icon review, open `/icon-qc/`; it flags same-category
+duplicate icons (for example, the old five identical Tennis balls).
 
 The live signal is the daily result itself. Each `daily_results` row stores
 `won`, `moves_used` and `moves_left`, and the Discord daily summary posts the
@@ -272,10 +274,10 @@ tighter than the daily (6 moves of slack vs 9, on a larger 6-category board).
 
 ## Design notes
 
-- Cards are text first unless the word has a picture-card mapping: those cards
-  render a Twemoji icon, keep the word as accessible name/tooltip, and follow the
-  same category logic. Text cards stay fully readable; spacing compresses only
-  when a column would exceed the board height.
+- Cards stay words unless a mapped word falls inside the 30% picture rate: those
+  cards render a Twemoji icon, keep the word as accessible name/tooltip, and
+  follow the same category logic. Text cards stay fully readable; spacing
+  compresses only when a column would exceed the board height.
 - Category cards are distinguished by a gold border, crown badge and theme tab,
   not by color alone.
 - Motion: deal-in, flips, foundation clears, rejected-drop wiggle, low-move
@@ -287,7 +289,10 @@ tighter than the daily (6 moves of slack vs 9, on a larger 6-category board).
 ## Follow-ups
 
 - A public daily leaderboard page (the D1 rows exist).
-- Server-side replay verification for competitive seasons.
+- Server-side replay verification for competitive seasons (still the largest
+  integrity gap: result/progress values are client-asserted).
+- A web identity secret so an anonymous player id is an ownership proof, not
+  just a write capability.
 - A service worker for offline reloads.
 - More picture-card mappings and optional alternate icon sets (the vendored
   Twemoji corpus is already deployed in full).

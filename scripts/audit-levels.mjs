@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 
 import { CATEGORIES, CATEGORY_BY_ID } from "../public/js/content.js";
 import { ICON_FILES } from "../public/js/icons.js";
-import { buildLevel, difficultyFor, makeFallback, makeRng } from "../public/js/level.js";
+import { PICTURE_RATE_PERCENT, buildLevel, difficultyFor, makeFallback, makeRng } from "../public/js/level.js";
 import { applyMove, createState, listMoves, solve, solveFrom } from "../public/js/engine.js";
 
 const manifest = JSON.parse(
@@ -359,7 +359,8 @@ const iconWords = new Set(Object.keys(ICON_FILES));
 const iconCategories = CATEGORIES.filter((category) => category.words.some((word) => iconWords.has(word)));
 console.log(
   `picture cards: ${iconWords.size}/${new Set(allWords).size} words mapped · ` +
-    `${iconCategories.length}/${CATEGORIES.length} categories have at least one picture card`,
+    `${PICTURE_RATE_PERCENT}% picture rate · ` +
+    `${iconCategories.length}/${CATEGORIES.length} categories have at least one mapped word`,
 );
 
 console.log("\nBeyond the manifest (procedural safe fallback)");
