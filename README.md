@@ -38,10 +38,12 @@ tableau columns.
   tooltip, and the card plays like a text card.
 - A column that loses its last exposed card flips the next face-down card for
   free.
-- Tapping a card picks it up; tapping a slot or column sends it there. The game
-  never picks a destination for you, so a tap is a decision, not an answer.
-  Dragging works the same way. Tapping the stock draws; an empty stock recycles
-  the waste for one move.
+- Tapping a card picks it up; tapping a slot or column attempts to send it
+  there. The game never picks a destination and never marks which ones are
+  legal: a held card makes every slot and column a destination, all looking
+  alike, and a wrong one shakes and stays put. Knowing where a card belongs is
+  the play. Dragging works the same way. Tapping the stock draws; an empty stock
+  recycles the waste for one move.
 - Clear every category before the moves run out. Undo and hints have a
   per-board budget.
 
@@ -349,6 +351,10 @@ the moment the game is closed.
   compresses only when a column would exceed the board height.
 - Category cards are distinguished by a gold border, crown badge and theme tab,
   not by color alone.
+- Legal destinations are never highlighted, in a tap or a drag. Only the three
+  per-board hints point at a move. A wrong drop is free, so a destination can be
+  tried to test a guess; the trade-off is accepted deliberately, because the
+  alternative (showing which drops are valid) plays the game for the player.
 - Motion: deal-in, flips, foundation clears, rejected-drop wiggle, low-move
   pulse. Sound is synthesized WebAudio (off switch in Settings).
 - CSP allows Discord framing (`frame-ancestors`) and blocks everything else;

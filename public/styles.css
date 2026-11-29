@@ -772,8 +772,10 @@ button:disabled {
   color: rgba(255, 255, 255, 0.16);
 }
 
-.slot.droppable {
-  box-shadow: 0 0 0 3px var(--gold), 0 0 16px rgba(246, 196, 69, 0.45);
+/* A held card makes every slot a destination, and they all look alike on
+   purpose: which one is correct is the player's call, not a highlight. */
+.foundations.placing .slot {
+  box-shadow: inset 0 0 0 2px rgba(246, 196, 69, 0.34);
 }
 
 .cat-card {
@@ -879,9 +881,9 @@ button:disabled {
   border-radius: 10px;
 }
 
-.col.droppable {
-  background: rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 0 0 2px var(--gold);
+.tableau.placing .col {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
 }
 
 .tcard {
@@ -925,7 +927,7 @@ button:disabled {
 }
 
 /* Tapped and waiting for a destination. The lift is the feedback that the card
-   is held; the target highlight comes from .droppable on the slot/column. */
+   is held; no destination is singled out, so the choice stays with the player. */
 .tcard.selected,
 .waste-card.selected {
   outline: 3px solid var(--blue);

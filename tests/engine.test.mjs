@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import {
   applyMove,
-  cardsForSource,
   cloneState,
   createState,
   getRun,
@@ -12,7 +11,6 @@ import {
   hintFor,
   listMoves,
   remainingCards,
-  targetsFor,
 } from "../public/js/engine.js";
 
 function miniLevel({ maxMoves = 20 } = {}) {
@@ -114,9 +112,6 @@ test("the whole face-up block moves as one pile, whatever the categories", () =>
   // Grabbing the top card takes the entire face-up block below it.
   const run = getRun(level, state, 1, 0);
   assert.deepEqual(run.cards.map((card) => card.id), ["w:b:0", "w:a:0", "w:a:1"]);
-  assert.deepEqual(targetsFor(level, state, { zone: "tableau", col: 1, index: 0 }), [
-    { zone: "tableau", col: 2 },
-  ]);
   const move = {
     type: "play",
     from: { zone: "tableau", col: 1, index: 0 },
@@ -310,14 +305,9 @@ test("cloneState is a deep copy", () => {
   assert.equal(state.stock.length, 1);
 });
 
-test("a tap lists every legal destination for the grabbed cards", () => {
+test("hints find a legal move", () => {
   const level = miniLevel();
   let state = createState(level);
-  assert.deepEqual(targetsFor(level, state, { zone: "tableau", col: 0, index: 0 }), [
-    { zone: "foundation", slot: 0 },
-    { zone: "foundation", slot: 1 },
-    { zone: "tableau", col: 2 },
-  ]);
   state = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 0, index: 0 },
@@ -329,33 +319,6 @@ test("a tap lists every legal destination for the grabbed cards", () => {
   assert.ok(listMoves(level, state).length > 0);
 });
 
-test("a tapped word only offers the destinations the rules allow", () => {
-  const level = miniLevel();
-  const state = createState(level);
-  // The alpha category is not open, so the alpha word on column 1 cannot go to
-  // a foundation; only the freed column is a legal home.
-  assert.deepEqual(targetsFor(level, state, { zone: "tableau", col: 1, index: 1 }), [
-    { zone: "tableau", col: 2 },
-  ]);
-  assert.deepEqual(targetsFor(level, state, { zone: "waste" }), []);
-  assert.equal(cardsForSource(level, state, { zone: "tableau", col: 1, index: 0 })?.length, 2);
-});
-
-test("a word can be sent to a column that was just freed", () => {
-  const level = miniLevel();
-  const state = createState(level);
-  const [target] = targetsFor(level, state, { zone: "tableau", col: 1, index: 1 });
-  assert.deepEqual(target, { zone: "tableau", col: 2 });
-  const result = applyMove(level, state, {
-    type: "play",
-    from: { zone: "tableau", col: 1, index: 1 },
-    to: target,
-  });
-  assert.ok(result);
-  assert.equal(result.state.tableau[2].length, 1);
-  assert.equal(result.state.tableau[1].length, 1);
-});
-
 test("grabbing the top of a stack takes the whole block", () => {
   const level = miniLevel();
   const state = createState(level);
@@ -364,9 +327,6 @@ test("grabbing the top of a stack takes the whole block", () => {
     { id: "w:a:0", up: true },
   ];
   state.tableau[2] = [];
-  assert.deepEqual(targetsFor(level, state, { zone: "tableau", col: 1, index: 0 }), [
-    { zone: "tableau", col: 2 },
-  ]);
   const result = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 0 },
@@ -391,12 +351,10 @@ test("illegal moves never mutate the input state", () => {
 test("a word can be sent into a column that was just freed", () => {
   const level = miniLevel();
   const state = createState(level);
-  const [target] = targetsFor(level, state, { zone: "tableau", col: 1, index: 1 });
-  assert.deepEqual(target, { zone: "tableau", col: 2 });
   const result = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 1 },
-    to: target,
+    to: { zone: "tableau", col: 2 },
   });
   assert.ok(result);
   assert.equal(result.state.tableau[2].length, 1);
@@ -411,9 +369,6 @@ test("grabbing the top of a stack takes the whole block", () => {
     { id: "w:a:0", up: true },
   ];
   state.tableau[2] = [];
-  assert.deepEqual(targetsFor(level, state, { zone: "tableau", col: 1, index: 0 }), [
-    { zone: "tableau", col: 2 },
-  ]);
   const result = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 0 },
@@ -463,9 +418,6 @@ test("a category card under a pile is its base, not cargo", () => {
   state.tableau[2] = [];
   const run = getRun(level, state, 1, 0);
   assert.deepEqual(run?.cards.map((card) => card.id), ["w:b:0", "w:a:0"]);
-  assert.deepEqual(targetsFor(level, state, { zone: "tableau", col: 1, index: 0 }), [
-    { zone: "tableau", col: 2 },
-  ]);
   const result = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 0 },
