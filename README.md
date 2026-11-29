@@ -13,6 +13,8 @@ Credits: **https://word-solitaire.sechostlab.com/credits/**
 Discord page: **https://word-solitaire.sechostlab.com/discord/**
 Discord setup: **[docs/discord-app.md](docs/discord-app.md)** (manual portal
 steps; the game itself works without them).
+Runtime and dependency policy: **[docs/runtime.md](docs/runtime.md)** (why
+`.nvmrc` pins Node 24 and how the Node 26 upgrade is deferred).
 
 The level manifest is reproducible, and every shipped board is checked by the
 solver in the test suite.

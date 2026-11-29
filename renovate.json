@@ -2,5 +2,14 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "Defer Node major upgrades (currently 26). Cloudflare Workers Builds ships only Node 22.23.4 and 24.22.1, so a .nvmrc that asks for 26 cannot build. The update stays visible on the dependency dashboard and opens a PR only after it is approved there. Drop this rule once the Workers Builds image lists Node 26.",
+      "matchManagers": ["nvm"],
+      "matchDatasources": ["node-version"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    }
   ]
 }
