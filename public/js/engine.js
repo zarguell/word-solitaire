@@ -423,8 +423,25 @@ function heuristic(state) {
  * resulting move count as the baseline for maxMoves.
  * Returns { moves, nodes } or null when no win was found within nodeLimit.
  */
-export function solve(level, { nodeLimit = 12000 } = {}) {
-  const start = createState({ ...level, maxMoves: 100000, status: "playing" });
+export function solve(level, options = {}) {
+  return solveFromState(level, createState({ ...level, maxMoves: 100000, status: "playing" }), options);
+}
+
+/**
+ * Solvability search from an arbitrary in-progress state. Used by the level
+ * audit to measure whether a move that differs from the optimal line still has
+ * a winning continuation inside the remaining budget.
+ */
+export function solveFrom(level, state, options = {}) {
+  if (!state) return null;
+  const start = cloneState(state);
+  start.maxMoves = 100000;
+  start.movesLeft = 100000;
+  start.status = start.cleared.length === level.categories.length ? "won" : "playing";
+  return solveFromState(level, start, options);
+}
+
+function solveFromState(level, start, { nodeLimit = 12000 } = {}) {
   const open = new MinHeap();
   const seen = new Map();
   open.push({ state: start, g: 0, f: heuristic(start), parent: null, move: null });

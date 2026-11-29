@@ -138,10 +138,74 @@ function columnSizes(tableauTotal, columns) {
 
 /**
  * A board whose first view has no exposed category card forces a blind stock
- * draw. Promote category cards to the exposed end of columns so the opening
- * always offers a choice. Deals are re-solved after this, so it can only
- * reject more candidates, never ship a winnable-looking dead board.
+ * draw. First make sure two category cards are on the tableau at all (they can
+ * otherwise be dealt into the stock), then promote them to exposed column ends.
+ * Deals are re-solved after this, so it can only reject more candidates, never
+ * ship a winnable-looking dead board.
  */
+function ensureTableauCategories(tableau, deck, cards, rng, wanted = 2) {
+  const catColumns = new Map();
+  const wordSlots = [];
+  const tableauIds = new Set();
+  tableau.forEach((column, colIndex) => {
+    column.forEach((card, index) => {
+      tableauIds.add(card.id);
+      if (!card.up) return;
+      if (cards[card.id].kind === "cat") {
+        catColumns.set(colIndex, (catColumns.get(colIndex) || 0) + 1);
+      } else {
+        wordSlots.push({ col: colIndex, index });
+      }
+    });
+  });
+  if (catColumns.size >= wanted) return;
+
+  const slotByColumn = new Map();
+  for (const slot of shuffle(wordSlots, rng)) {
+    if (!slotByColumn.has(slot.col)) slotByColumn.set(slot.col, slot);
+  }
+
+  // Move a surplus category card into a column with none.
+  for (const [colIndex, count] of [...catColumns.entries()]) {
+    if (catColumns.size >= wanted) break;
+    if (count < 2) continue;
+    const target = [...slotByColumn.keys()].find((col) => !catColumns.has(col));
+    if (target === undefined) break;
+    const catIndex = tableau[colIndex].findIndex(
+      (card) => card.up && cards[card.id].kind === "cat",
+    );
+    if (catIndex < 0) continue;
+    const slot = slotByColumn.get(target);
+    const cat = tableau[colIndex][catIndex];
+    const word = tableau[target][slot.index];
+    tableau[colIndex][catIndex] = { id: word.id, up: true };
+    tableau[target][slot.index] = { id: cat.id, up: true };
+    catColumns.set(colIndex, count - 1);
+    catColumns.set(target, 1);
+    slotByColumn.delete(target);
+  }
+
+  // Deal category cards from the stock into columns that still have none.
+  if (catColumns.size < wanted) {
+    const availableCats = shuffle(
+      deck.filter((id) => cards[id].kind === "cat" && !tableauIds.has(id)),
+      rng,
+    );
+    for (const categoryId of availableCats) {
+      if (catColumns.size >= wanted) break;
+      const target = [...slotByColumn.keys()].find((col) => !catColumns.has(col));
+      if (target === undefined) break;
+      const slot = slotByColumn.get(target);
+      const word = tableau[target][slot.index];
+      tableau[target][slot.index] = { id: categoryId, up: true };
+      tableauIds.add(categoryId);
+      tableauIds.delete(word.id);
+      catColumns.set(target, 1);
+      slotByColumn.delete(target);
+    }
+  }
+}
+
 function exposeCategoryCards(tableau, cards, wanted) {
   let exposed = 0;
   for (const column of tableau) {
@@ -205,6 +269,7 @@ function buildNatural({ seed, params, categories, maxMoves }) {
     tableau.push(column);
   }
 
+  ensureTableauCategories(tableau, deck, cards, rng, 2);
   exposeCategoryCards(tableau, cards, 2);
 
   const used = new Set();

@@ -212,7 +212,28 @@ Discord client
   builder, so endless mode never runs out.
 - `maxMoves = solver baseline + difficulty buffer`. The builder replays the
   solver's path and fails if it does not win.
-- Every generated board exposes at least two category cards.
+- Every generated board deals at least two category cards to distinct tableau
+  columns and promotes them to exposed column ends, so the opening never
+  requires a blind stock draw. The deal is re-solved after this adjustment.
+
+## Quality signals
+
+```bash
+npm run audit:levels
+```
+
+Reads the committed manifest and prints: board shape and face-down ratio, the
+solver baseline and move budget per tier, opening choices, how a simple greedy
+player fares inside the budget, whether the optimal first move has winnable
+alternatives, and content variety (category reuse, consecutive-day overlap,
+duplicate word labels, word lengths). It is read-only and not part of the build.
+
+The live signal is the daily result itself. Each `daily_results` row stores
+`won`, `moves_used` and `moves_left`, and the Discord daily summary posts the
+guild solve rate. A healthy daily sits in the 50-80% solve range with players
+using most of the budget; the endless tiers should be checked against the same
+data after launch. The current audit flags the late endless budgets as much
+tighter than the daily (6 moves of slack vs 9, on a larger 6-category board).
 
 ## Persistence and privacy
 
