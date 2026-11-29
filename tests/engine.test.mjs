@@ -271,3 +271,25 @@ test("a whole face-up run moves into a freed column", () => {
   assert.ok(result);
   assert.deepEqual(result.state.tableau[2].map((card) => card.id), ["w:a:1", "w:a:0"]);
 });
+
+test("a face-up card above a different category moves alone", () => {
+  const level = miniLevel();
+  const state = createState(level);
+  state.tableau[1] = [
+    { id: "w:b:0", up: true },
+    { id: "w:a:0", up: true },
+  ];
+  state.tableau[2] = [];
+  const run = getRun(level, state, 1, 0);
+  assert.deepEqual(run?.cards.map((card) => card.id), ["w:b:0"]);
+  const move = autoMoveFor(level, state, { zone: "tableau", col: 1, index: 0 });
+  assert.deepEqual(move, {
+    type: "play",
+    from: { zone: "tableau", col: 1, index: 0 },
+    to: { zone: "tableau", col: 2 },
+  });
+  const result = applyMove(level, state, move);
+  assert.ok(result);
+  assert.deepEqual(result.state.tableau[2].map((card) => card.id), ["w:b:0"]);
+  assert.deepEqual(result.state.tableau[1].map((card) => card.id), ["w:a:0"]);
+});

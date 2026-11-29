@@ -55,41 +55,43 @@ function cardCategory(level, id) {
 }
 
 /** The trailing face-up same-category segment of a column, if any. */
-function trailingRun(level, cards) {
-  const end = cards.length - 1;
-  if (end < 0) return null;
-  const last = cards[end];
-  if (!last.up) return null;
-  const lastMeta = meta(level, last.id);
-  if (lastMeta.kind === "cat") return { start: end, categoryId: lastMeta.categoryId };
-  let start = end;
-  while (start > 0) {
-    const prev = cards[start - 1];
-    if (!prev.up) break;
-    const prevMeta = meta(level, prev.id);
-    if (prevMeta.kind !== "word" || prevMeta.categoryId !== lastMeta.categoryId) break;
-    start -= 1;
-  }
-  return { start, categoryId: lastMeta.categoryId };
-}
-
 /**
  * Cards that would travel together when the player drags from (col, index).
- * Returns null when the selection is not a legal unit.
+ * A run is the maximal contiguous same-category face-up block starting at the
+ * grabbed card. A face-up card above a different category is a run of one, so
+ * it stays movable on its own; it must not drag unrelated cards below it.
  */
 export function getRun(level, state, col, index) {
   const cards = state.tableau[col];
   if (!cards) return null;
   if (index < 0 || index >= cards.length) return null;
-  const tail = trailingRun(level, cards);
-  if (!tail || index < tail.start) return null;
-  const slice = cards.slice(index);
-  if (slice.some((c) => cardKind(level, c.id) === "cat") && slice.length > 1) return null;
-  return {
-    cards: slice.map((c) => ({ id: c.id, up: true })),
-    startIndex: index,
-    categoryId: tail.categoryId,
-  };
+  const first = cards[index];
+  if (!first.up) return null;
+  const firstMeta = meta(level, first.id);
+  if (firstMeta.kind === "cat") {
+    if (index !== cards.length - 1) return null;
+    return {
+      cards: [{ id: first.id, up: true }],
+      startIndex: index,
+      categoryId: firstMeta.categoryId,
+    };
+  }
+  // Removing a run must leave a legal column behind: every card under it has
+  // to be a face-up word. A face-up card over a category card (the safe-deal
+  // shape) or a face-down card is not exposed and cannot be picked up.
+  const below = cards.slice(index + 1);
+  if (below.some((card) => !card.up || meta(level, card.id).kind !== "word")) return null;
+
+  const run = [];
+  for (let i = index; i < cards.length; i += 1) {
+    const card = cards[i];
+    if (!card.up) break;
+    const info = meta(level, card.id);
+    if (info.kind !== "word" || info.categoryId !== firstMeta.categoryId) break;
+    run.push({ id: card.id, up: true });
+  }
+  if (!run.length) return null;
+  return { cards: run, startIndex: index, categoryId: firstMeta.categoryId };
 }
 
 export function canDropToFoundation(level, state, cards, slot) {
@@ -152,7 +154,7 @@ export function applyMove(level, state, move) {
       if (!run) return null;
       cards = run.cards;
       sourceCol = from.col;
-      next.tableau[sourceCol].length = from.index;
+      next.tableau[sourceCol].splice(from.index, cards.length);
     } else {
       return null;
     }
@@ -226,8 +228,6 @@ export function listMoves(level, state) {
   for (let col = 0; col < state.tableau.length; col += 1) {
     const cards = state.tableau[col];
     if (!cards.length) continue;
-    const tail = trailingRun(level, cards);
-    if (!tail) continue;
 
     for (let slot = 0; slot < state.foundations.length; slot += 1) {
       if (canDropToFoundation(level, state, [{ id: cards[cards.length - 1].id, up: true }], slot)) {
@@ -235,7 +235,8 @@ export function listMoves(level, state) {
       }
     }
 
-    for (let index = tail.start; index < cards.length; index += 1) {
+    for (let index = 0; index < cards.length; index += 1) {
+      if (!cards[index].up) continue;
       const run = getRun(level, state, col, index);
       if (!run) continue;
       for (let to = 0; to < state.tableau.length; to += 1) {
