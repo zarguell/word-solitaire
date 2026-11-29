@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import worker from "../worker/index.js";
+import { dailyDate } from "../public/js/time.js";
 
 const encoder = new TextEncoder();
 
@@ -196,7 +197,7 @@ test("game writes reject a bogus bearer token instead of falling back to the bod
       headers: { "content-type": "application/json", authorization: `Bearer ${"ab".repeat(32)}` },
       body: JSON.stringify({
         playerId: "00000000-0000-4000-8000-000000000000",
-        date: new Date().toISOString().slice(0, 10),
+        date: dailyDate(),
         won: true,
         movesUsed: 10,
         movesLeft: 2,
@@ -218,7 +219,7 @@ test("daily results still work anonymously on the web", async () => {
       body: JSON.stringify({
         playerId: "00000000-0000-4000-8000-000000000000",
         name: "Web",
-        date: new Date().toISOString().slice(0, 10),
+        date: dailyDate(),
         won: true,
         movesUsed: 10,
         movesLeft: 2,
@@ -344,9 +345,9 @@ test("the daily recap carries the launch button", async () => {
     });
   };
   try {
-    // 23:55 UTC on the summary cron.
-    const scheduledAt = Date.UTC(2026, 5, 10, 23, 55);
-    await worker.scheduled({ scheduledTime: scheduledAt, cron: "55 23 * * *" }, env, {}, {});
+    // 23:55 EDT on the summary cron (03:55 UTC the next day).
+    const scheduledAt = Date.UTC(2026, 5, 11, 3, 55);
+    await worker.scheduled({ scheduledTime: scheduledAt, cron: "55 3 * * *" }, env, {}, {});
     assert.equal(messages.length, 1);
     const post = messages[0].body;
     assert.deepEqual(post.components, [
@@ -401,7 +402,7 @@ test("the daily count is scoped to the player's guild, not the whole platform", 
         authorization: `Bearer ${"cd".repeat(32)}`,
       },
       body: JSON.stringify({
-        date: new Date().toISOString().slice(0, 10),
+        date: dailyDate(),
         won: true,
         movesUsed: 10,
         movesLeft: 2,
@@ -451,7 +452,7 @@ test("a storage error in the rate limiter does not reject the result", async () 
       body: JSON.stringify({
         playerId: "00000000-0000-4000-8000-000000000000",
         name: "Web",
-        date: new Date().toISOString().slice(0, 10),
+        date: dailyDate(),
         won: true,
         movesUsed: 4,
         movesLeft: 9,
@@ -516,6 +517,9 @@ test("progress can be read back for a signed-in player", async () => {
   assert.equal(data.cleared, 10);
   // The client plays the next uncleared level.
   assert.equal(data.level, 11);
+  // No daily row for this player: the client must not invent one.
+  assert.equal(data.date, dailyDate());
+  assert.equal(data.daily, null);
 });
 
 /* ------------------------------------------------- progress catch-up */
@@ -748,4 +752,146 @@ test("a web player can read the climb it recorded, by anonymous id", async () =>
   const data = await response.json();
   assert.equal(data.cleared, 7);
   assert.equal(data.level, 8);
+});
+
+/* ----------------------------------------------------- Eastern daily cron */
+
+function cronDb({ channels = [{ channel_id: "234567890123456789", guild_id: "123456789012345678" }], calls = [], players = 1 } = {}) {
+  return {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              calls.push({ kind: "first", sql, args });
+              if (sql.includes("COUNT(*) AS players")) return { players, wins: players ? 1 : 0 };
+              return null;
+            },
+            async all() {
+              calls.push({ kind: "all", sql, args });
+              if (sql.includes("FROM channels")) return { results: channels };
+              if (sql.includes("ORDER BY moves_left DESC")) {
+                return { results: [{ name: "Birder", moves_left: 4 }] };
+              }
+              return { results: [] };
+            },
+            async run() {
+              calls.push({ kind: "run", sql, args });
+              return { success: true };
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+function recordDiscordPosts() {
+  const messages = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    messages.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+    return new Response(JSON.stringify({ id: "1" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return { messages, restore: () => (globalThis.fetch = originalFetch) };
+}
+
+test("the daily challenge posts at Eastern midnight, not UTC midnight", async () => {
+  const calls = [];
+  const env = { DB: cronDb({ calls }), DISCORD_BOT_TOKEN: "bot-token" };
+  const discord = recordDiscordPosts();
+  try {
+    // 23:05 EST the night before: the UTC-side cron must not post yet.
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 10, 4, 5), cron: "5 4 * * *" }, env, {}, {});
+    assert.equal(discord.messages.length, 0);
+
+    // 00:05 EST: this is the Eastern reset.
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 10, 5, 5), cron: "5 5 * * *" }, env, {}, {});
+    assert.equal(discord.messages.length, 1);
+    const embed = discord.messages[0].body.embeds[0];
+    assert.match(embed.title, /Daily #\d+/);
+    const resets = embed.fields.find((field) => field.name === "Resets");
+    assert.equal(resets.value, "midnight ET");
+    const stored = calls.find((call) => call.kind === "run" && call.sql.includes("INTO channel_posts"));
+    assert.ok(stored);
+    assert.equal(stored.args[1], "2026-12-10");
+  } finally {
+    discord.restore();
+  }
+});
+
+test("a summary after midnight reports the Eastern day that just ended", async () => {
+  const calls = [];
+  const env = { DB: cronDb({ calls }), DISCORD_BOT_TOKEN: "bot-token" };
+  const discord = recordDiscordPosts();
+  try {
+    // 00:55 EDT on Jun 11 (the retry slot) still summarizes Jun 10, the day the
+    // players actually played.
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 5, 11, 4, 55), cron: "55 4 * * *" }, env, {}, {});
+    assert.equal(discord.messages.length, 1);
+    assert.equal(discord.messages[0].body.embeds[0].footer.text, "Jun 10, 2026");
+    const counted = calls.find((call) => call.kind === "first" && call.sql.includes("COUNT(*) AS players"));
+    assert.equal(counted.args[1], "2026-06-10", "the summary reads the previous Eastern date");
+
+    // 22:55 EST (03:55 UTC) is too early: that run must do nothing.
+    discord.messages.length = 0;
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 10, 3, 55), cron: "55 3 * * *" }, env, {}, {});
+    assert.equal(discord.messages.length, 0);
+  } finally {
+    discord.restore();
+  }
+});
+
+test("today's daily result comes back with the climb", async () => {
+  const today = dailyDate();
+  const token = "a".repeat(64);
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              if (sql.includes("FROM sessions")) {
+                return {
+                  discord_id: "318894381551845388",
+                  guild_id: "g1",
+                  channel_id: "c1",
+                  expires_at: Date.now() + 60000,
+                  username: "chuckieeeee",
+                  avatar: null,
+                };
+              }
+              if (sql.includes("FROM progress")) return { level: 4 };
+              if (sql.includes("FROM daily_results")) {
+                return { date: today, won: 1, moves_used: 37, moves_left: 6 };
+              }
+              return null;
+            },
+            async run() {
+              return { success: true };
+            },
+            async all() {
+              return { results: [] };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const response = await worker.fetch(
+    new Request("https://word-solitaire.sechostlab.com/api/progress", {
+      method: "GET",
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    { DB: db },
+    {},
+  );
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.date, today);
+  assert.deepEqual(data.daily, { date: today, won: true, movesUsed: 37, movesLeft: 6 });
 });

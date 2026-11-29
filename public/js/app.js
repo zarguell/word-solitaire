@@ -6,13 +6,9 @@ import {
   hintFor,
   meta,
 } from "./engine.js";
-import {
-  buildLevel,
-  dailyNumber,
-  loadManifest,
-  utcDate,
-} from "./level.js";
+import { buildLevel, loadManifest } from "./level.js";
 import { iconFilesForLevel, iconSrc, preloadIcons } from "./icon-cache.js";
+import { countdownToNextDaily, dailyDate, dailyNumber } from "./time.js";
 import { initDiscord, isDiscordActivity, whenDiscordReady } from "./discord.js";
 
 const MAX_HISTORY = 120;
@@ -95,6 +91,7 @@ const S = {
   game: null,
   history: [],
   selection: null,
+  restoredSession: false,
   flushing: false,
   storageWarned: false,
   dismissed: false,
@@ -122,15 +119,6 @@ function dailyDateLabel(date) {
     day: "numeric",
     timeZone: "UTC",
   });
-}
-
-function countdownToMidnightUtc() {
-  const now = Date.now();
-  const next = Math.floor(now / 86400000) * 86400000 + 86400000;
-  const ms = next - now;
-  const hours = Math.floor(ms / 3600000);
-  const minutes = Math.floor((ms % 3600000) / 60000);
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
 function toast(message, ms = 2600) {
@@ -207,7 +195,7 @@ function bump(pattern = 12) {
 /* ------------------------------------------------------------------ home */
 
 function refreshHome() {
-  const date = utcDate();
+  const date = dailyDate();
   const number = dailyNumber(date);
   els.dailyTitle.textContent = `Daily #${number}`;
   const played = S.daily.date === date && S.daily.result;
@@ -221,7 +209,7 @@ function refreshHome() {
   } else {
     els.dailyStatus.textContent = "Not played yet";
     els.dailyStatus.style.color = "";
-    els.dailySub.textContent = `${dailyDateLabel(date)} · new board in ${countdownToMidnightUtc()}`;
+    els.dailySub.textContent = `${dailyDateLabel(date)} · new board in ${countdownToNextDaily()}`;
   }
 
   els.endlessTitle.textContent = `Level ${S.endless.level}`;
@@ -316,7 +304,23 @@ async function readServerProgress() {
     throw error;
   }
   const data = await response.json();
-  return Math.max(0, Math.floor(Number(data?.cleared) || 0));
+  return {
+    cleared: Math.max(0, Math.floor(Number(data?.cleared) || 0)),
+    date: typeof data?.date === "string" ? data.date : dailyDate(),
+    daily: data?.daily && typeof data.daily === "object" ? data.daily : null,
+  };
+}
+
+/** Take the account's climb when it is ahead of this device. */
+function adoptServerProgress(server) {
+  S.endless = {
+    ...S.endless,
+    max: server,
+    level: Math.max(Number(S.endless.level) || 1, server + 1),
+    synced: server,
+  };
+  saveEndless();
+  refreshHome();
 }
 
 /**
@@ -338,25 +342,17 @@ async function readServerProgress() {
  * it — which is how a milestone reached in a dead spot is delivered later
  * instead of vanishing.
  */
-/** Take the account's climb when it is ahead of this device. */
-function adoptServerProgress(server) {
-  S.endless = {
-    ...S.endless,
-    max: server,
-    level: Math.max(Number(S.endless.level) || 1, server + 1),
-    synced: server,
-  };
-  saveEndless();
-  refreshHome();
-}
-
 async function syncProgress() {
-  let server = null;
+  let progress = null;
   try {
-    server = await readServerProgress();
+    progress = await readServerProgress();
   } catch {
     return; // offline or no identity yet: local state is still complete
   }
+  // The daily is once per account per day, so its result is restored before
+  // anything can deal a fresh board for a day the account already played.
+  adoptServerDaily(progress);
+  const server = progress.cleared;
   if (server > localCleared()) {
     adoptServerProgress(server);
     return;
@@ -369,12 +365,67 @@ async function syncProgress() {
   }
 }
 
+function dailyResultRank(result) {
+  if (!result) return -1;
+  return (result.won ? 1000 : 0) + Math.max(0, Number(result.movesLeft) || 0);
+}
+
+/**
+ * Take the account's daily result for today.
+ *
+ * The daily is once per account per day, but the proof of that lived only in
+ * localStorage. A relaunched Activity, a new device or a lost origin copy would
+ * show the board as unplayed and deal a second one. Restoring the result also
+ * means a queued write from this device cannot be lost to a stale "not played"
+ * assumption: the result is the better of the two copies.
+ */
+function adoptServerDaily(progress) {
+  const daily = progress?.daily;
+  if (!daily || daily.date !== progress.date) return;
+  const serverResult = {
+    won: Boolean(daily.won),
+    movesUsed: Math.max(0, Number(daily.movesUsed) || 0),
+    movesLeft: Math.max(0, Number(daily.movesLeft) || 0),
+  };
+  const sameDate = S.daily.date === daily.date;
+  const alreadySubmitted = sameDate && S.daily.submitted;
+  if (alreadySubmitted && dailyResultRank(S.daily.result) >= dailyResultRank(serverResult)) return;
+
+  const keepLocal = sameDate && dailyResultRank(S.daily.result) > dailyResultRank(serverResult);
+  S.daily = { date: daily.date, result: keepLocal ? S.daily.result : serverResult, submitted: true };
+  store.write("daily", S.daily);
+  refreshHome();
+
+  // ?mode=daily opens a board before the identity/readiness handshake finishes.
+  // If that fresh deal has no saved session behind it, the account's result has
+  // just arrived: put the board away instead of letting the day be played twice.
+  const freshBoard =
+    !S.restoredSession &&
+    S.view === "game" &&
+    S.level?.mode === "daily" &&
+    S.level.key === daily.date &&
+    !S.game?.movesUsed;
+  if (!alreadySubmitted && freshBoard) {
+    const level = S.level;
+    goHome();
+    store.remove(sessionKey("daily"));
+    showDailyAlreadyPlayed(level);
+  }
+}
+
 /* ------------------------------------------------------------------ start */
 
 function startDaily() {
-  const date = utcDate();
+  const date = dailyDate();
   const entry = S.manifest?.daily?.[date];
   const level = buildLevel("daily", date, entry);
+  // The account already has today's result and this device has no board behind
+  // it (new device, cleared storage, a different surface). Deal nothing: the
+  // daily is once per account per day.
+  if (S.daily.date === date && S.daily.submitted && !hasSavedSession(level)) {
+    showDailyAlreadyPlayed(level);
+    return;
+  }
   openLevel(level, "daily");
 }
 
@@ -406,6 +457,18 @@ function storedLevel(mode) {
   return saved;
 }
 
+/** True when this device has the exact board saved, so opening it resumes it. */
+function hasSavedSession(level) {
+  const saved = store.read(sessionKey(level.mode), null);
+  return Boolean(
+    saved &&
+      saved.levelId === level.id &&
+      saved.fingerprint === level.fingerprint &&
+      saved.state &&
+      Array.isArray(saved.state.tableau),
+  );
+}
+
 function openLevel(level, mode) {
   const saved = store.read(sessionKey(mode), null);
   const cachedLevel = storedLevel(mode);
@@ -414,6 +477,7 @@ function openLevel(level, mode) {
   }
   let game = null;
   let undoStack = [];
+  let restored = false;
 
   if (
     saved &&
@@ -425,6 +489,7 @@ function openLevel(level, mode) {
     game = saved.state;
     undoStack = Array.isArray(saved.history) ? saved.history : [];
     S.dismissed = Boolean(saved.dismissed);
+    restored = true;
   }
   if (!game) {
     game = createState(level);
@@ -436,6 +501,7 @@ function openLevel(level, mode) {
   S.game = game;
   S.history = undoStack;
   S.selection = null;
+  S.restoredSession = restored;
   S.view = "game";
   els.home.hidden = true;
   els.game.hidden = false;
@@ -510,7 +576,7 @@ async function preloadUpcoming() {
   for (let index = next; index < next + PRELOAD_AHEAD; index += 1) {
     levels.push(buildLevel("endless", index, manifest?.endless?.[index]));
   }
-  const date = utcDate();
+  const date = dailyDate();
   levels.push(buildLevel("daily", date, manifest?.daily?.[date]));
   const files = levels.flatMap((level) => iconFilesForLevel(level));
   const loaded = await preloadIcons(files);
@@ -1236,6 +1302,32 @@ function showResult(won) {
   };
 }
 
+/** The account has today's daily result and this device has no board to show. */
+function showDailyAlreadyPlayed(level) {
+  const number = dailyNumber(level.key);
+  const result = S.daily.result;
+  const won = Boolean(result?.won);
+  const detail = won
+    ? `Cleared with ${Math.max(0, Number(result?.movesLeft) || 0)} moves left`
+    : "Out of moves";
+  const html = `
+    <button class="sheet-close" data-close aria-label="Close"><svg viewBox="0 0 24 24"><use href="#i-close"/></svg></button>
+    <p class="sheet-kicker">Daily #${number}</p>
+    <h2>${won ? "Already solved" : "Already played"}</h2>
+    <div class="result-banner ${won ? "" : "lost"}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="${won ? "#i-crown" : "#i-cards"}"/></svg>
+    </div>
+    <p class="center">${detail}.</p>
+    <p class="center" style="color:#8a94a3;font-size:12px">This result is saved to your account, so today's board cannot be played again. A new daily arrives at midnight ET.</p>
+    <div class="actions"><button class="btn btn-primary" data-action="home">Home</button></div>
+  `;
+  const sheet = mountSheet(html);
+  sheet.querySelector('[data-action="home"]')?.addEventListener("click", () => {
+    closeModal();
+    goHome();
+  });
+}
+
 function retryLevel() {
   const level = S.level;
   if (!level) return;
@@ -1579,13 +1671,15 @@ async function flushPending() {
         else if (item.path === "/api/daily/result") onDailySaved(item, data);
       } catch (error) {
         if (item.path === "/api/progress" && error.status === 400) {
-          let server = null;
+          let progress = null;
           try {
-            server = await readServerProgress();
+            progress = await readServerProgress();
           } catch {
-            server = null;
+            progress = null;
           }
-          if (server === null) continue; // keep it and try again later
+          if (!progress) continue; // keep it and try again later
+          adoptServerDaily(progress);
+          const server = progress.cleared;
           if (server > localCleared()) {
             adoptServerProgress(server);
             S.pending = S.pending.filter((entry) => entry !== item);

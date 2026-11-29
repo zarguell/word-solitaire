@@ -16,9 +16,6 @@ function pictureFor(word) {
   return hashString(`picture:${word}`) % 100 < PICTURE_RATE_PERCENT ? icon : null;
 }
 
-export const DAILY_EPOCH = Date.UTC(2026, 0, 1);
-export const DAY_MS = 86400000;
-
 export function hashString(text) {
   let hash = 2166136261 >>> 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -46,15 +43,6 @@ export function shuffle(list, rng) {
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
-}
-
-export function utcDate(ms = Date.now()) {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
-export function dailyNumber(date) {
-  const [year, month, day] = date.split("-").map(Number);
-  return Math.floor((Date.UTC(year, month - 1, day) - DAILY_EPOCH) / DAY_MS) + 1;
 }
 
 export function difficultyFor(mode, key) {

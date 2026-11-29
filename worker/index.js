@@ -11,6 +11,7 @@
 // calls never re-hit Discord. The bot posts daily boards, per-player results,
 // guild summaries and endless milestones.
 
+import { DAY_MS, dailyDate, dailyNumber, dailyParts, previousDate } from "../public/js/time.js";
 import { verifyDiscordRequest } from "./lib/verify.js";
 import {
   DiscordError,
@@ -22,8 +23,6 @@ import {
   getOauthUser,
 } from "./lib/discord.js";
 
-const DAY_MS = 86400000;
-const DAILY_EPOCH = Date.UTC(2026, 0, 1);
 const SITE_URL = "https://word-solitaire.sechostlab.com";
 const MAX_JSON_BODY_BYTES = 4096;
 const MAX_INTERACTION_BYTES = 32768;
@@ -78,10 +77,6 @@ const rateLimited = () => json({ error: "rate_limited" }, 429, { "retry-after": 
 
 /* --------------------------------------------------------------- helpers */
 
-function utcDate(ms = Date.now()) {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
 function dateLabel(date) {
   return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", {
     month: "short",
@@ -98,14 +93,6 @@ function dateParts(date) {
 
 function dayNumber(date) {
   return Math.floor(Date.UTC(...dateParts(date)) / DAY_MS);
-}
-
-function dailyNumber(date) {
-  return Math.floor((Date.UTC(...dateParts(date)) - DAILY_EPOCH) / DAY_MS) + 1;
-}
-
-function previousDate(date) {
-  return new Date(Date.UTC(...dateParts(date)) - DAY_MS).toISOString().slice(0, 10);
 }
 
 function cleanName(value) {
@@ -363,7 +350,7 @@ async function postDailyChallenge(env, channelId, date) {
           color: 0x1e7a46,
           fields: [
             { name: "Board", value: dateLabel(date), inline: true },
-            { name: "Resets", value: "midnight UTC", inline: true },
+            { name: "Resets", value: "midnight ET", inline: true },
           ],
           footer: { text: "Play in Discord or at word-solitaire.sechostlab.com" },
         },
@@ -504,7 +491,7 @@ async function handleDailyResult(env, identity, now, body) {
   const { date, won } = body;
   if (!DATE_PATTERN.test(String(date || ""))) return badRequest("invalid_date");
   if (new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) return badRequest("invalid_date");
-  if (Math.abs(dayNumber(date) - dayNumber(utcDate(now))) > 1) return badRequest("stale_date");
+  if (Math.abs(dayNumber(date) - dayNumber(dailyDate(now))) > 1) return badRequest("stale_date");
   if (typeof won !== "boolean") return badRequest("invalid_result");
 
   const used = Math.max(0, Math.min(500, Math.floor(Number(body.movesUsed) || 0)));
@@ -616,7 +603,7 @@ async function postMilestone(env, identity, level, now) {
         description: `**${identity.name}** reached **Level ${level}** of the endless climb.`,
         url: `${SITE_URL}/?mode=endless`,
         color: 0x2f7fe0,
-        footer: { text: `Milestone every ${MILESTONE_EVERY} levels · ${dateLabel(utcDate(now))}` },
+        footer: { text: `Milestone every ${MILESTONE_EVERY} levels · ${dateLabel(dailyDate(now))}` },
       },
     ],
     components: [playRow("Keep climbing")],
@@ -756,17 +743,41 @@ async function handleProgress(env, identity, now, body) {
  * this endpoint a signed-in player could only ever see local state, which is
  * how a level-10 climb appeared as "Level 1".
  */
-async function handleProgressRead(env, identity) {
+async function handleProgressRead(env, identity, now = Date.now()) {
+  const date = dailyDate(now);
   let row = null;
+  let daily = null;
   try {
     row = await env.DB.prepare("SELECT level FROM progress WHERE player_hash = ?")
       .bind(identity.playerHash)
+      .first();
+    // The daily is once per account per day. A client with no local copy (new
+    // device, cleared storage, the other surface) cannot know it was played
+    // unless the date comes back with the climb, so it is returned here rather
+    // than in a second round trip.
+    daily = await env.DB.prepare(
+      "SELECT date, won, moves_used, moves_left FROM daily_results WHERE date = ? AND player_hash = ?",
+    )
+      .bind(date, identity.playerHash)
       .first();
   } catch {
     return unavailable();
   }
   const level = Number(row?.level ?? 0);
-  return json({ ok: true, level: level > 0 ? level + 1 : 1, cleared: level });
+  return json({
+    ok: true,
+    level: level > 0 ? level + 1 : 1,
+    cleared: level,
+    date,
+    daily: daily
+      ? {
+          date: String(daily.date),
+          won: Number(daily.won) === 1,
+          movesUsed: Math.max(0, Number(daily.moves_used) || 0),
+          movesLeft: Math.max(0, Number(daily.moves_left) || 0),
+        }
+      : null,
+  });
 }
 
 /* -------------------------------------------------------- api: token/session */
@@ -966,7 +977,7 @@ async function handleSetup(interaction, env, ctx) {
   }
 
   if (enabled && ctx?.waitUntil) {
-    ctx.waitUntil(postDailyChallenge(env, channelId, utcDate()));
+    ctx.waitUntil(postDailyChallenge(env, channelId, dailyDate()));
   }
 
   return ephemeral({
@@ -1003,7 +1014,7 @@ async function handleStats(interaction, env) {
   const wins = Number(daily?.wins ?? 0);
   const best = daily?.best === null || daily?.best === undefined ? null : Number(daily.best);
   const level = Number(progress?.level ?? 0);
-  const today = utcDate();
+  const today = dailyDate();
   const rows = Array.isArray(dates?.results) ? dates.results.map((row) => String(row.date)) : [];
   const set = new Set(rows);
   let cursor = set.has(today) ? today : previousDate(today);
@@ -1060,9 +1071,27 @@ async function handleForget(interaction, env) {
 async function handleScheduled(controller, env) {
   if (!env.DB || !env.DISCORD_BOT_TOKEN) return;
   const scheduled = controller.scheduledTime || Date.now();
-  const date = utcDate(scheduled);
+  const local = dailyParts(scheduled);
   const cron = String(controller.cron || "");
-  const isSummary = cron.startsWith("55") || (!cron && new Date(scheduled).getUTCHours() >= 12);
+  const isSummary = cron.startsWith("55") || (!cron && local.hour >= 12);
+
+  // Cron triggers are UTC-only, while the Eastern reset lands on 04:00 or
+  // 05:00 UTC depending on DST. Each event is therefore scheduled at both
+  // possible UTC hours and only the run inside the Eastern window acts; the
+  // other is a no-op. The later run doubles as a retry if the first failed.
+  if (cron) {
+    if (isSummary) {
+      // 23:55 Eastern, or the 00:55 follow-up after a failed post.
+      if (local.hour !== 23 && local.hour !== 0) return;
+    } else if (local.hour !== 0 && local.hour !== 1) {
+      // 00:05 Eastern (04:05 UTC in summer, 05:05 UTC in winter).
+      return;
+    }
+  }
+
+  // A summary that runs after midnight (the EDT retry) reports the day that
+  // just ended; at 23:55 it reports the current Eastern date.
+  const date = isSummary && local.hour === 0 ? previousDate(local.date) : local.date;
 
   let channels = [];
   try {
@@ -1138,7 +1167,7 @@ async function handleApi(request, env, ctx) {
     if (!identity) {
       return request.headers.get("authorization") ? json({ error: "unauthorized" }, 401) : badRequest("invalid_player");
     }
-    return handleProgressRead(env, identity);
+    return handleProgressRead(env, identity, Date.now());
   }
 
   if (pathname === "/api/daily/result" || pathname === "/api/progress") {
