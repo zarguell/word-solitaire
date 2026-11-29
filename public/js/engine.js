@@ -288,49 +288,6 @@ export function listMoves(level, state) {
   return moves;
 }
 
-/**
- * Cards a tap would pick up from a source, or null when nothing movable is
- * there. Mirrors what a drag grabs: a waste card is always a lone card, a
- * tableau card takes the run under it.
- */
-export function cardsForSource(level, state, source) {
-  if (!source) return null;
-  if (source.zone === "waste") {
-    const id = state.waste[state.waste.length - 1];
-    return id ? [{ id, up: true }] : null;
-  }
-  if (source.zone === "tableau") {
-    return getRun(level, state, source.col, source.index)?.cards ?? null;
-  }
-  return null;
-}
-
-/**
- * Every legal destination for a grabbed run, in foundation-then-column order.
- *
- * The UI needs the complete list, not a single best guess: a tap selects a card
- * and the player has to pick a destination, so the game never plays the answer
- * for them. `listMoves` cannot be reused for this because the solver prunes
- * equivalent empty-column targets, while a player may pick any of them.
- */
-export function targetsFor(level, state, source) {
-  const cards = cardsForSource(level, state, source);
-  if (!cards) return [];
-  const targets = [];
-  for (let slot = 0; slot < state.foundations.length; slot += 1) {
-    if (canDropToFoundation(level, state, cards, slot)) {
-      targets.push({ zone: "foundation", slot });
-    }
-  }
-  for (let col = 0; col < state.tableau.length; col += 1) {
-    if (source.zone === "tableau" && col === source.col) continue;
-    if (canDropToTableau(level, state, cards, col)) {
-      targets.push({ zone: "tableau", col });
-    }
-  }
-  return targets;
-}
-
 function moveScore(level, state, move) {
   if (move.type === "draw") return 100;
   if (move.type === "recycle") return 40;
