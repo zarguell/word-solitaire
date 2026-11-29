@@ -21,7 +21,10 @@
     "enabled": true
   },
   "triggers": {
-    "crons": ["5 0 * * *", "55 23 * * *"]
+    // The daily resets at midnight Eastern. Cron triggers are UTC-only, so each
+    // event is scheduled at both possible UTC hours (EDT/EST) and the Worker
+    // acts only on the run inside the Eastern window.
+    "crons": ["5 4 * * *", "5 5 * * *", "55 3 * * *", "55 4 * * *"]
   },
   "d1_databases": [
     {

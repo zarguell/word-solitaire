@@ -126,9 +126,11 @@ The channel is stored in D1 and immediately gets today's daily card with a
 **Play daily** button. The button and `/word-solitaire` both launch the
 Activity.
 
-At 00:05 UTC the bot posts the new daily to every enabled channel. At 23:55 UTC
-it posts that day's guild summary. Every 10th cleared endless level posts a
-milestone.
+The board resets at midnight Eastern (EST/EDT, so 05:00 UTC in winter and 04:00
+UTC in summer). The bot posts the new daily to every enabled channel at 00:05
+Eastern and the guild summary at 23:55 Eastern. Cron triggers are UTC-only, so
+`wrangler.jsonc` schedules both possible UTC hours and the Worker ignores the
+off-window run. Every 10th cleared endless level also posts a milestone.
 
 ## 8. Play
 

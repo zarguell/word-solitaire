@@ -47,8 +47,10 @@ tableau columns.
 - Clear every category before the moves run out. Undo and hints have a
   per-board budget.
 
-**Daily** is one seeded board per UTC day, identical for everyone. **Endless**
-is a deterministic board per level with a difficulty ramp.
+**Daily** is one seeded board per Eastern calendar day (EST/EDT), identical for
+everyone. It rolls over at midnight in `America/New_York`, so the reset follows
+daylight saving: 05:00 UTC in winter, 04:00 UTC in summer. **Endless** is a
+deterministic board per level with a difficulty ramp.
 
 A category that appeared in one of the previous **20 levels** is kept off the
 next board, so a climb does not serve the same theme twice in a row. The window
@@ -64,8 +66,8 @@ the window failing outright.
 | Install | `/discord/` page with an Add-to-Discord button; the invite is built client-side from the public client id in `/api/config`. |
 | Activity | `/word-solitaire` or a **Play** button launches the game inside Discord. |
 | Identity | OAuth via the Embedded App SDK; daily results and endless progress are linked to the Discord account. |
-| Daily card | 00:05 UTC: each enabled channel gets the daily embed + Play button. |
-| Daily summary | 23:55 UTC: each enabled channel gets that guild's results (players, solves, top five). |
+| Daily card | 00:05 ET: each enabled channel gets the daily embed + Play button. |
+| Daily summary | 23:55 ET: each enabled channel gets that guild's results (players, solves, top five). |
 | Player record | On a daily finish, the bot posts (or edits) the player's result card in the channel where the Activity was launched. |
 | Milestones | Every 10th cleared endless level posts to the guild's configured channel, including one reached offline once the client syncs. |
 | Commands | `/word-solitaire-setup` (Manage Server), `/word-solitaire-stats`, `/word-solitaire-forget`. |
@@ -79,6 +81,7 @@ counted in the global daily totals. Only Discord players get channel posts.
 | --- | --- | --- |
 | Game engine | `public/js/engine.js` | Pure reducer: `applyMove` returns a new state, plus an A* solver for precomputation. No DOM. |
 | Level builder | `public/js/level.js` | Seeded PRNG, category selection, dealing, solvable-by-construction fallback. |
+| Daily clock | `public/js/time.js` | Eastern date, daily number, previous date, next reset and countdown; shared by the client and the Worker. |
 | Content bank | `public/js/content.js` | 60+ categories in 13 themes, 4-6 words each, stable ids. |
 | Picture cards | `public/js/icons.js`, `public/js/icon-cache.js`, `public/icons/twemoji/`, `public/icon-qc/` | 394 vendored Twemoji SVGs (CC BY 4.0); 390 words mapped across the 139 categories, and 30% of mapped cards render the icon. Icons are fetched once and cached as data URIs, so a card shows its word rather than a blank face until the bytes are local. `/icon-qc/` lists every mapping, same-category duplicate icons and coverage. |
 | UI | `public/js/app.js`, `public/styles.css` | Vanilla ES modules, pointer drag + tap-to-select, local save and sync outbox. |
@@ -175,8 +178,18 @@ for a runner whose token can edit D1; the Workers Builds deploy stays Worker-onl
    ```
 
 `wrangler.jsonc` binds `word-solitaire.sechostlab.com` as a Worker custom
-domain; the DNS record and certificate are created on deploy. Crons:
-`5 0 * * *` (daily boards) and `55 23 * * *` (daily summaries).
+domain; the DNS record and certificate are created on deploy. Cron triggers are
+UTC-only while the board resets at midnight Eastern, so each event is scheduled
+at both possible UTC hours and the Worker acts only on the run inside the
+Eastern window:
+
+| Event | UTC crons | Eastern time |
+| --- | --- | --- |
+| Daily boards | `5 4 * * *`, `5 5 * * *` | 00:05 EDT / 00:05 EST |
+| Daily summaries | `55 3 * * *`, `55 4 * * *` | 23:55 EDT / 23:55 EST |
+
+The off-window run is a no-op, which also gives a one-hour retry if the first
+post failed.
 
 5. Register the commands:
 
@@ -227,7 +240,7 @@ Discord client
 | `POST /api/interactions` | Discord interactions (PING, launch, setup, stats, forget, Play button) |
 | `POST /api/token` | OAuth code exchange → session token |
 | `POST /api/daily/result` | Record a daily result; post/edit the player card |
-| `GET /api/progress` | Read the caller's climb, by session token or `?playerId=` |
+| `GET /api/progress` | Read the caller's climb and today's daily result, by session token or `?playerId=` |
 | `POST /api/progress` | Record endless progress, including a chain replayed after a dead spot; milestone every 10 levels |
 
 `POST /api/progress` takes `{ level, from? }`. `level` is the highest cleared
@@ -237,6 +250,11 @@ account's next level, advances to `level`, and posts every tenth level inside
 the run. A missing `from` is a one-level claim, which is what older clients sent.
 The run itself is still asserted by the client, so server-side replay
 verification remains the integrity gap noted below.
+
+`GET /api/progress` returns `{ level, cleared, date, daily }`. `date` is the
+current Eastern daily date, and `daily` is the caller's result for it (or
+`null`). The client uses it to restore a day it already played when its
+`localStorage` copy is gone, so the once-per-account daily cannot be replayed.
 
 ## Level pipeline
 
@@ -303,6 +321,14 @@ Sync is last-writer-wins per field, with the account as the durable copy:
   never recorded is refused so the client resyncs rather than inventing them.
 - **Both at the same level**: nothing moves; a replay is idempotent because both
   writes upsert.
+
+The daily has the same problem and the same answer. `GET /api/progress` carries
+the caller's result for the current Eastern date, and the client adopts it: the
+home screen shows the day as played, the result is marked submitted so a second
+write cannot land, and the daily button no longer deals a fresh board. If
+`?mode=daily` already opened a board before the read arrived, the board is put
+away and an "already played" sheet is shown instead, so a new device or a
+cleared origin cannot replay the day.
 
 A cleared level whose write has not landed yet shows as `not synced yet` on the
 home screen, and the result sheet says the score is saved on the device. If

@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { CATEGORIES, CATEGORY_BY_ID } from "../public/js/content.js";
+import { dailyNumber } from "../public/js/time.js";
 import {
   buildLevel,
   cachedManifest,
-  dailyNumber,
   difficultyFor,
   loadManifest,
   makeFallback,
