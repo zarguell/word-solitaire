@@ -519,6 +519,12 @@ async function preloadUpcoming() {
 
 /* ------------------------------------------------------------------ render */
 
+/** The uniform "you may drop here" affordance, driven only by a held card. */
+function setPlacing(on) {
+  els.foundations.classList.toggle("placing", Boolean(on));
+  els.tableau.classList.toggle("placing", Boolean(on));
+}
+
 function renderGame(event = null) {
   if (!S.level || !S.game) return;
   const level = S.level;
@@ -541,8 +547,7 @@ function renderGame(event = null) {
   // A held card turns every slot and column into a destination. They all look
   // the same on purpose: the board says "you may drop here", never "this is
   // the right one".
-  els.foundations.classList.toggle("placing", Boolean(S.selection));
-  els.tableau.classList.toggle("placing", Boolean(S.selection));
+  setPlacing(S.selection);
 
   els.hintBadge.textContent = String(game.hintsLeft);
   els.hintBadge.classList.toggle("zero", game.hintsLeft <= 0);
@@ -899,6 +904,12 @@ function sameSource(a, b) {
 
 function stripSelectionMarks() {
   for (const node of document.querySelectorAll(".selected")) node.classList.remove("selected");
+  // The destination affordance is part of the selection too. It is normally
+  // refreshed by renderGame(), but the two clears that skip a render (a refused
+  // drop and the start of a drag) must drop it here or the whole board keeps
+  // glowing with no card held -- and a board that looks ready for a drop while
+  // nothing is selected swallows the next tap.
+  setPlacing(false);
 }
 
 function clearSelection({ render = true } = {}) {
