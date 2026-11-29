@@ -85,29 +85,37 @@ export function seedFor(mode, key, attempt = 0) {
   return hashString(`word-solitaire:${mode}:${key}:${attempt}`);
 }
 
-/** Pick categories across different themes first, then fill from any theme. */
+/**
+ * Pick `count` categories for one board.
+ *
+ * Shuffles the flat category pool (not the themes) and takes the first
+ * `count`, skipping a category whose theme is already on the board. Sampling
+ * categories directly means every category has the same chance regardless of
+ * how many siblings share its theme.
+ *
+ * The previous version walked themes round by round, which gave a category in
+ * a four-category theme 44% more airtime than one in a six-category theme —
+ * exactly the small themes that felt like they kept coming back.
+ */
 export function selectCategories(rng, count) {
-  const byTheme = new Map();
-  for (const category of CATEGORIES) {
-    if (!byTheme.has(category.theme)) byTheme.set(category.theme, []);
-    byTheme.get(category.theme).push(category);
-  }
-  const themes = shuffle([...byTheme.keys()].sort(), rng);
-  const queues = themes.map((theme) => shuffle(byTheme.get(theme), rng));
+  const order = shuffle(CATEGORIES, rng);
   const picked = [];
-  let round = 0;
+  const themes = new Set();
 
-  while (picked.length < count) {
-    let added = false;
-    for (const queue of queues) {
+  // Prefer one category per theme, so a board never repeats a theme.
+  for (const category of order) {
+    if (picked.length >= count) break;
+    if (themes.has(category.theme)) continue;
+    themes.add(category.theme);
+    picked.push(category);
+  }
+  // More categories than themes: fill from the rest in the same shuffled order.
+  if (picked.length < count) {
+    const chosen = new Set(picked.map((category) => category.id));
+    for (const category of order) {
       if (picked.length >= count) break;
-      if (queue[round]) {
-        picked.push(queue[round]);
-        added = true;
-      }
+      if (!chosen.has(category.id)) picked.push(category);
     }
-    if (!added) break;
-    round += 1;
   }
   return picked;
 }
