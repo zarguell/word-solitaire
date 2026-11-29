@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Word Solitaire in Discord</title>
+    <meta
+      name="description"
+      content="Add Word Solitaire to your Discord server: daily challenge cards, player results, guild summaries, endless milestones and the Activity."
+    />
+    <meta name="theme-color" content="#1e7a46" />
+    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/legal.css" />
+    <link rel="preload" href="/assets/fonts/baloo-2-800.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="top">
+        <a class="brand" href="/">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M9 35h30l3-20-10 6-8-13-8 13-10-6 3 20Z" fill="currentColor" />
+            <rect x="9" y="38" width="30" height="4" rx="2" fill="currentColor" />
+          </svg>
+          Word Solitaire
+        </a>
+        <a class="play" href="/">Play</a>
+      </header>
+
+      <main class="card">
+        <p class="kicker">Discord</p>
+        <h1>Word Solitaire in Discord</h1>
+        <p class="meta">The same daily board, with a shared leaderboard in your server.</p>
+
+        <p>
+          Add the bot to a server to post the daily challenge, record every player's result in the
+          channel, publish a guild summary at the end of the day, and announce every tenth endless
+          level. The game itself runs as a Discord Activity, so it opens without leaving the app.
+        </p>
+
+        <p>
+          <a class="discord-button" data-discord-invite href="/discord/" aria-disabled="true">
+            Add Word Solitaire to Discord
+          </a>
+        </p>
+        <p class="meta" data-discord-invite-note>Checking the Discord app configuration…</p>
+
+        <h2>What the bot posts</h2>
+        <ul>
+          <li>The daily board at 00:05 UTC, with a <strong>Play</strong> button.</li>
+          <li>Each player's daily result card in the channel they launched from.</li>
+          <li>A guild summary at 23:55 UTC: players, clears and the top five.</li>
+          <li>Endless milestones every ten levels.</li>
+          <li>Slash commands: <code>/word-solitaire</code>, <code>/word-solitaire-setup</code>,
+            <code>/word-solitaire-stats</code>, <code>/word-solitaire-forget</code>.</li>
+        </ul>
+
+        <h2>Set up</h2>
+        <ol>
+          <li>Add the bot with the button above. It asks for View Channels, Send Messages, Embed
+            Links and Read Message History.</li>
+          <li>In a text channel, a server manager runs <code>/word-solitaire-setup</code>. The
+            daily board posts immediately.</li>
+          <li>Anyone can start the Activity with <code>/word-solitaire</code>, or the Play button
+            on a daily card.</li>
+        </ol>
+
+        <p>
+          Web players keep playing anonymously and are counted in the global daily totals. The
+          server link is <code>word-solitaire.sechostlab.com</code>; the Discord install is the only
+          account connection the game uses.
+        </p>
+
+        <h2>Play without Discord</h2>
+        <p>
+          The daily and endless modes also run in the browser at
+          <a href="/">word-solitaire.sechostlab.com</a>, with no account and local progress.
+        </p>
+      </main>
+
+      <footer class="footer">
+        <span>Word Solitaire · an independent project</span>
+        <span class="footer-links">
+          <a href="/discord/">Discord</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="/terms/">Terms</a>
+          <a href="/credits/">Credits</a>
+          <a href="/">Play</a>
+        </span>
+      </footer>
+    </div>
+    <script type="module" src="/js/discord-invite.js"></script>
+  </body>
+</html>

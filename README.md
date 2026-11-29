@@ -10,6 +10,7 @@ Source: **https://github.com/zarguell/word-solitaire**
 Privacy: **https://word-solitaire.sechostlab.com/privacy/**
 Terms: **https://word-solitaire.sechostlab.com/terms/**
 Credits: **https://word-solitaire.sechostlab.com/credits/**
+Discord page: **https://word-solitaire.sechostlab.com/discord/**
 Discord setup: **[docs/discord-app.md](docs/discord-app.md)** (manual portal
 steps; the game itself works without them).
 
@@ -43,6 +44,7 @@ is a deterministic board per level with a difficulty ramp.
 
 | Feature | Behaviour |
 | --- | --- |
+| Install | `/discord/` page with an Add-to-Discord button; the invite is built client-side from the public client id in `/api/config`. |
 | Activity | `/word-solitaire` or a **Play** button launches the game inside Discord. |
 | Identity | OAuth via the Embedded App SDK; daily results and endless progress are linked to the Discord account. |
 | Daily card | 00:05 UTC: each enabled channel gets the daily embed + Play button. |
@@ -68,7 +70,7 @@ counted in the global daily totals. Only Discord players get channel posts.
 | Worker | `worker/index.js` | API, interactions, OAuth exchange, bot posts, cron. |
 | Discord helpers | `worker/lib/discord.js`, `worker/lib/verify.js` | REST calls and Ed25519 request verification. |
 | Data | D1 `word-solitaire` | Sessions, players, results, progress, channels, rate limits. |
-| Legal | `public/privacy/`, `public/terms/`, `public/credits/`, `public/legal.css` | Static, public, no JavaScript. |
+| Legal | `public/privacy/`, `public/terms/`, `public/credits/`, `public/discord/`, `public/legal.css` | Static, public; the Discord page's only script is the invite builder. |
 
 The client generates boards itself from the manifest (`seed` + category ids +
 budget), so the Worker never solves a level at request time.
