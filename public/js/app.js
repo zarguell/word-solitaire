@@ -1,13 +1,10 @@
 import {
   applyMove,
-  canDropToFoundation,
-  canDropToTableau,
   cloneState,
   createState,
   getRun,
   hintFor,
   meta,
-  targetsFor,
 } from "./engine.js";
 import {
   buildLevel,
@@ -541,6 +538,11 @@ function renderGame(event = null) {
   renderWaste();
   renderFoundations(event);
   renderTableau(event);
+  // A held card turns every slot and column into a destination. They all look
+  // the same on purpose: the board says "you may drop here", never "this is
+  // the right one".
+  els.foundations.classList.toggle("placing", Boolean(S.selection));
+  els.tableau.classList.toggle("placing", Boolean(S.selection));
 
   els.hintBadge.textContent = String(game.hintsLeft);
   els.hintBadge.classList.toggle("zero", game.hintsLeft <= 0);
@@ -569,13 +571,6 @@ function cardInner(card) {
     inner += `<svg class="mini-crown" viewBox="0 0 48 48" aria-hidden="true"><use href="#i-crown"/></svg>`;
   }
   return inner;
-}
-
-/** True when `S.selection` offers a destination of this zone and index. */
-function selectionAllows(zone, index) {
-  return (S.selection?.targets ?? []).some((target) =>
-    zone === "foundation" ? target.zone === zone && target.slot === index : target.zone === zone && target.col === index,
-  );
 }
 
 function renderWaste() {
@@ -633,14 +628,13 @@ function renderFoundations(event) {
   const game = S.game;
   els.foundations.innerHTML = game.foundations
     .map((foundation, slot) => {
-      const droppable = selectionAllows("foundation", slot) ? " droppable" : "";
       if (!foundation) {
-        return `<div class="slot empty${droppable}" data-drop="foundation:${slot}" aria-label="Empty category slot">
+        return `<div class="slot empty" data-drop="foundation:${slot}" aria-label="Empty category slot">
           <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-crown"/></svg>
         </div>`;
       }
       const category = S.level.categoryMap[foundation.categoryId];
-      return `<div class="slot filled${droppable}" data-drop="foundation:${slot}">${catCardHTML(category, foundation.count)}</div>`;
+      return `<div class="slot filled" data-drop="foundation:${slot}">${catCardHTML(category, foundation.count)}</div>`;
     })
     .join("");
 
@@ -703,7 +697,7 @@ function renderTableau(event) {
           return `<div class="${classes.join(" ")}" draggable="false" style="${style}"${cursor}${attrs}>${inner}</div>`;
         })
         .join("");
-      return `<div class="col${selectionAllows("tableau", colIndex) ? " droppable" : ""}" data-drop="tableau:${colIndex}" data-col="${colIndex}" style="min-height:${heightFor(column)}px">${cards}</div>`;
+      return `<div class="col" data-drop="tableau:${colIndex}" data-col="${colIndex}" style="min-height:${heightFor(column)}px">${cards}</div>`;
     })
     .join("");
 }
@@ -905,7 +899,6 @@ function sameSource(a, b) {
 
 function stripSelectionMarks() {
   for (const node of document.querySelectorAll(".selected")) node.classList.remove("selected");
-  for (const node of document.querySelectorAll(".droppable")) node.classList.remove("droppable");
 }
 
 function clearSelection({ render = true } = {}) {
@@ -916,15 +909,16 @@ function clearSelection({ render = true } = {}) {
 }
 
 function tipSelectOnce() {
-  if (store.read("tip.select", false)) return;
-  store.write("tip.select", true);
-  toast("Tap a highlighted slot or column to place it", 3200);
+  if (store.read("tip.place.v2", false)) return;
+  store.write("tip.place.v2", true);
+  toast("Tap the pile or column you think it belongs on", 3400);
 }
 
 /**
- * A tap picks a card up; it never guesses where the card wants to go. The
- * player picks the destination, so tapping a word is a decision rather than an
- * automatic answer. A second tap on the same card puts it back down.
+ * A tap picks a card up. The board deliberately does not mark which
+ * destinations are legal: knowing a word's category and where it plays is the
+ * game. A wrong destination shakes and stays put; a second tap on the card puts
+ * it back down.
  */
 function handleTap(source) {
   if (!S.game || S.game.status !== "playing") return;
@@ -933,23 +927,8 @@ function handleTap(source) {
     return;
   }
   const run = sourceRun(source);
-  const targets = targetsFor(S.level, S.game, source);
-  if (!run || !targets.length) {
-    clearSelection({ render: false });
-    sfx("invalid");
-    toast(source.zone === "waste" ? "No open category or column for that card" : "No legal destination for those cards");
-    bump(20);
-    const id = source.zone === "waste"
-      ? S.game.waste[S.game.waste.length - 1]
-      : S.game.tableau[source.col]?.[source.index]?.id;
-    const node = id ? document.querySelector(`[data-card-id="${id}"]`) : null;
-    if (node) {
-      node.classList.add("wiggle");
-      setTimeout(() => node.classList.remove("wiggle"), 320);
-    }
-    return;
-  }
-  S.selection = { source, cards: run.cards, targets };
+  if (!run) return;
+  S.selection = { source, cards: run.cards };
   renderGame();
   beep(520, 0.04, "triangle", 0.022);
   bump(6);
@@ -963,18 +942,13 @@ function playSelectionOn(dropText) {
   const [zone, indexText] = String(dropText).split(":");
   const index = Number(indexText);
   const target = zone === "foundation" ? { zone: "foundation", slot: index } : { zone: "tableau", col: index };
-  const allowed = selection.targets.some((candidate) =>
-    candidate.zone === target.zone &&
-    (target.zone === "foundation" ? candidate.slot === target.slot : candidate.col === target.col),
-  );
-  if (!allowed) {
-    clearSelection();
-    sfx("invalid");
-    bump(18);
-    return false;
-  }
   S.selection = null;
-  return doMove({ type: "play", from: selection.source, to: target });
+  // The rules decide, not the UI: a wrong destination is simply refused.
+  if (doMove({ type: "play", from: selection.source, to: target })) return true;
+  stripSelectionMarks();
+  sfx("invalid");
+  bump(18);
+  return false;
 }
 
 function onBoardClick(event) {
@@ -1032,7 +1006,6 @@ function onPointerDown(event) {
     node,
     active: false,
     ghost: null,
-    targets: [],
   };
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
@@ -1041,7 +1014,8 @@ function onPointerDown(event) {
 
 function beginDrag() {
   const drag = S.drag;
-  // A drag replaces any tap selection; drop targets are computed fresh.
+  // A drag replaces any tap selection. Destinations are not marked: aiming at
+  // the right pile is part of the play.
   S.selection = null;
   stripSelectionMarks();
   const rect = drag.node.getBoundingClientRect();
@@ -1067,7 +1041,6 @@ function beginDrag() {
     if (node) node.classList.add("dragging");
   }
   updateGhost(drag.startX, drag.startY);
-  computeDropTargets();
   bump(4);
 }
 
@@ -1076,29 +1049,6 @@ function updateGhost(x, y) {
   if (!drag?.ghost) return;
   drag.ghost.style.left = `${x - drag.offsetX}px`;
   drag.ghost.style.top = `${y - drag.offsetY}px`;
-}
-
-function computeDropTargets() {
-  const drag = S.drag;
-  if (!drag) return;
-  drag.targets = [];
-  for (let slot = 0; slot < S.game.foundations.length; slot += 1) {
-    if (canDropToFoundation(S.level, S.game, drag.cards, slot)) {
-      drag.targets.push(`foundation:${slot}`);
-      els.foundations.children[slot]?.classList.add("droppable");
-    }
-  }
-  for (let col = 0; col < S.game.tableau.length; col += 1) {
-    if (drag.source.zone === "tableau" && drag.source.col === col) continue;
-    if (canDropToTableau(S.level, S.game, drag.cards, col)) {
-      drag.targets.push(`tableau:${col}`);
-      els.tableau.children[col]?.classList.add("droppable");
-    }
-  }
-}
-
-function clearDropTargets() {
-  for (const node of document.querySelectorAll(".droppable")) node.classList.remove("droppable");
 }
 
 function onPointerMove(event) {
@@ -1112,13 +1062,6 @@ function onPointerMove(event) {
   }
   event.preventDefault();
   updateGhost(event.clientX, event.clientY);
-
-  const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-drop]");
-  const key = hit?.dataset.drop;
-  for (const node of document.querySelectorAll(".droppable")) {
-    if (node.dataset.drop !== key) node.classList.remove("droppable");
-  }
-  if (hit && drag.targets.includes(key)) hit.classList.add("droppable");
 }
 
 function onPointerUp(event) {
@@ -1134,7 +1077,6 @@ function onPointerUp(event) {
     const node = document.querySelector(`[data-card-id="${card.id}"]`);
     if (node) node.classList.remove("dragging");
   }
-  clearDropTargets();
 
   if (!drag.active) {
     handleTap(drag.source);
@@ -1328,14 +1270,14 @@ function showHowTo() {
     <ul class="rules">
       <li><span class="rule-num">1</span><span><b>Open a category.</b> Drag a gold category card into an empty slot at the top. Its counter starts at 0.</span></li>
       <li><span class="rule-num">2</span><span><b>Collect its words.</b> Drop words of that category onto the pile. A run of same-category cards goes on as <b>one move</b>, so a whole category can clear at once. It clears at N of N.</span></li>
-      <li><span class="rule-num">3</span><span><b>Build in the tableau.</b> Every face-up card below the one you grab comes with it — the pile moves as one block, for one move. Drop a pile on an empty column or onto a card of the same category. Tapping a card picks it up; then tap the slot or column you want it in.</span></li>
+      <li><span class="rule-num">3</span><span><b>Build in the tableau.</b> Every face-up card below the one you grab comes with it — the pile moves as one block, for one move. Drop a pile on an empty column or onto a card of the same category. Tapping a card picks it up; then tap where you think it goes. The board does not show you the answer.</span></li>
       <li><span class="rule-num">4</span><span><b>Park and draw.</b> A category card can also wait on an empty column. Tap the blue deck to draw; when it runs out, tap it to recycle the waste pile.</span></li>
     </ul>
     <div class="card-note">
       <div class="mini-cat"><span>1/5</span><b>Horror</b></div>
       <span>The gold card is a category. The tiny tab above it is the theme it came from. A crown badge always marks a category card.</span>
     </div>
-    <p style="font-size:12px;color:#97a0ad">A flip is free. A wrong drop costs nothing but a shake. Undo and hints are limited per board. Tapping never moves a card for you: you always choose the destination.</p>
+    <p style="font-size:12px;color:#97a0ad">A flip is free. A wrong drop costs nothing but a shake, so trying a destination is how you check your guess. Undo and the three hints are limited per board; a hint is the only thing that points at a move.</p>
     <div class="actions"><button class="btn btn-primary" data-close>Got it</button></div>
   `;
   mountSheet(html);
