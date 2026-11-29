@@ -15,7 +15,7 @@ import {
   fetchManifest,
   utcDate,
 } from "./level.js";
-import { initDiscord, isDiscordActivity } from "./discord.js";
+import { initDiscord, isDiscordActivity, whenDiscordReady } from "./discord.js";
 
 const MAX_HISTORY = 120;
 const SAVE_HISTORY = 60;
@@ -573,7 +573,6 @@ function finishLevel(won) {
     const best = !previous || (result.won && !previous.won) || (result.won === previous.won && result.movesLeft > previous.movesLeft);
     if (best) S.daily.result = result;
     if (!S.daily.submitted) {
-      S.daily.submitted = true;
       const payload = {
         playerId: S.playerId,
         name: S.settings.name || "",
@@ -582,9 +581,16 @@ function finishLevel(won) {
         movesUsed: result.movesUsed,
         movesLeft: result.movesLeft,
       };
+      // `submitted` is the once-per-day guard, so it may only be set after the
+      // write actually landed. Marking it first meant one failed or downgraded
+      // request burned the day with nothing on the leaderboard.
       api("/api/daily/result", payload).then((data) => {
+        S.daily.submitted = true;
+        store.write("daily", S.daily);
         if (data) {
           S.dailyStats = { ...data, date };
+          // S.shareStats already reports "Posted to Discord" or "Saved ·
+          // channel post unavailable"; the note is owned there.
           if (S.shareStats) S.shareStats(S.dailyStats);
         }
       }).catch(() => queueRequest("/api/daily/result", payload));
@@ -1085,21 +1091,42 @@ function showSettings() {
 
 /* ------------------------------------------------------------------ api */
 
+// Inside an Activity every write must be attributed to the Discord identity.
+// Returning null here used to send the request with no Authorization header,
+// which the Worker accepts as an anonymous web player: the row landed under a
+// different player hash, no channel post happened, and the client got a 200 so
+// it marked the daily as submitted and never retried.
 async function authToken() {
   if (!S.inDiscord) return null;
   if (S.discord?.token) return S.discord.token;
   if (!S.discordReady) return null;
-  const context = await Promise.race([
-    S.discordReady,
-    new Promise((resolve) => setTimeout(() => resolve(null), 8000)),
-  ]);
+  const context = (await S.discordReady) ?? (await whenDiscordReady());
+  if (context?.token) {
+    // Adopt a handshake that finished after the UI timeout so this page stops
+    // looking anonymous and later calls skip the wait.
+    S.discord = context;
+    updateDiscordChip();
+  }
   return context?.token || null;
+}
+
+/** True when a write would be silently downgraded to an anonymous web player. */
+function identityUnavailable() {
+  return S.inDiscord && !S.discord?.token;
 }
 
 async function api(path, body) {
   const headers = { "content-type": "application/json" };
   const token = await authToken();
   if (token) headers.authorization = `Bearer ${token}`;
+  else if (identityUnavailable()) {
+    // Refuse rather than post as a stranger. Callers catch this and queue a
+    // retry, so the result survives until the Activity identity is available.
+    const error = new Error("discord_identity_unavailable");
+    error.status = 0;
+    error.retryable = true;
+    throw error;
+  }
   const response = await fetch(path, {
     method: "POST",
     headers,
@@ -1132,7 +1159,12 @@ async function flushPending() {
     try {
       await api(item.path, item.body);
     } catch (error) {
-      if (error.status && error.status >= 400 && error.status < 500 && error.status !== 429) continue;
+      // Drop requests the Worker refused on purpose (bad input, forbidden);
+      // keep everything retryable, including a missing Discord identity, which
+      // carries status 0 and must not be treated as a client error.
+      if (!error.retryable && error.status >= 400 && error.status < 500 && error.status !== 429) {
+        continue;
+      }
       remaining.push(item);
     }
   }

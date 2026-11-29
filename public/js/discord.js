@@ -12,6 +12,8 @@
 const CACHE_KEY = "ws.discord.session";
 const CACHE_TTL_MS = 60 * 60 * 1000;
 const AUTH_TIMEOUT_MS = 12000;
+/** Extra wait a write may spend on a handshake that outlived the UI timeout. */
+const LATE_HANDSHAKE_MS = 20000;
 
 let context = null;
 let ready = null;
@@ -112,13 +114,30 @@ async function bootstrap() {
   return context;
 }
 
+let handshake = null;
+
+/**
+ * The handshake that races nothing. `initDiscord` stops waiting after
+ * AUTH_TIMEOUT_MS so the game can render, but the promise itself keeps running:
+ * a phone that needs longer still gets an identity, and callers can adopt it
+ * with `whenDiscordReady()` instead of giving up for the whole tab.
+ */
+export function whenDiscordReady(ms = LATE_HANDSHAKE_MS) {
+  if (!handshake) return Promise.resolve(null);
+  // Bounded: a caller must never hang on a handshake that will not finish.
+  return withTimeout(handshake, ms);
+}
+
 export function initDiscord() {
   if (!isDiscordActivity()) return Promise.resolve(null);
   if (!ready) {
-    ready = withTimeout(bootstrap(), AUTH_TIMEOUT_MS).catch((error) => {
+    // Attach the catch before racing so a late rejection is handled, not
+    // reported as an unhandled promise rejection.
+    handshake = bootstrap().catch((error) => {
       console.warn("Discord Activity unavailable:", error?.message || error);
       return null;
     });
+    ready = withTimeout(handshake, AUTH_TIMEOUT_MS);
   }
   return ready;
 }
