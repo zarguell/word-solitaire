@@ -924,6 +924,22 @@ button:disabled {
   opacity: 0.25;
 }
 
+/* Tapped and waiting for a destination. The lift is the feedback that the card
+   is held; the target highlight comes from .droppable on the slot/column. */
+.tcard.selected,
+.waste-card.selected {
+  outline: 3px solid var(--blue);
+  outline-offset: -1px;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(61, 139, 253, 0.45) inset;
+  transform: translateY(-3px);
+  z-index: 7;
+}
+
+.tcard.selected {
+  cursor: grabbing;
+  z-index: 7 !important;
+}
+
 .tcard.hint-source {
   animation: hintGlow 1s ease-in-out 3;
   z-index: 4;

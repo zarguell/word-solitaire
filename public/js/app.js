@@ -1,6 +1,5 @@
 import {
   applyMove,
-  autoMoveFor,
   canDropToFoundation,
   canDropToTableau,
   cloneState,
@@ -8,17 +7,23 @@ import {
   getRun,
   hintFor,
   meta,
+  targetsFor,
 } from "./engine.js";
 import {
   buildLevel,
   dailyNumber,
-  fetchManifest,
+  loadManifest,
   utcDate,
 } from "./level.js";
+import { iconFilesForLevel, iconSrc, preloadIcons } from "./icon-cache.js";
 import { initDiscord, isDiscordActivity, whenDiscordReady } from "./discord.js";
 
 const MAX_HISTORY = 120;
 const SAVE_HISTORY = 60;
+// How many upcoming boards to warm on an idle tick. Levels build from the
+// manifest with no server work, so the only per-level network cost is the
+// picture-card SVGs; three ahead is enough to play a short run with no signal.
+const PRELOAD_AHEAD = 3;
 
 const $ = (selector) => document.querySelector(selector);
 const els = {
@@ -65,8 +70,11 @@ const store = {
   write(key, value) {
     try {
       localStorage.setItem(`ws.${key}`, JSON.stringify(value));
+      return true;
     } catch {
-      /* quota or private mode: the game still works for this session */
+      // Quota or private mode. The game still runs for this session, but
+      // nothing survives a reload — callers that care (progress) say so.
+      return false;
     }
   },
   remove(key) {
@@ -89,6 +97,9 @@ const S = {
   level: null,
   game: null,
   history: [],
+  selection: null,
+  flushing: false,
+  storageWarned: false,
   dismissed: false,
   drag: null,
   ticking: 0,
@@ -224,6 +235,11 @@ function refreshHome() {
     els.endlessSub.textContent = "One harder board at a time";
     els.endlessStatus.textContent = "New climb";
   }
+  // A climb that exists only on this device is not safe yet. Say so instead of
+  // showing a level that the account does not have.
+  if (hasPendingWrite("/api/progress")) {
+    els.endlessStatus.textContent = `Level ${S.endless.level} is next · not synced yet`;
+  }
 }
 
 function goHome() {
@@ -237,35 +253,122 @@ function goHome() {
 
 function tickHome() {
   if (S.view === "home") refreshHome();
+  // Cheap retry of the outbox: no-op when it is empty or a flush is running.
+  if (S.pending.length && navigator.onLine !== false) flushPending();
+}
+
+/* ------------------------------------------------------------- progress */
+
+/** Clamp whatever an older build left in storage into the current shape. */
+function normalizeEndless() {
+  S.endless = {
+    level: Math.max(1, Math.floor(Number(S.endless?.level) || 1)),
+    max: Math.max(0, Math.floor(Number(S.endless?.max) || 0)),
+    wins: Math.max(0, Math.floor(Number(S.endless?.wins) || 0)),
+    synced: Math.max(0, Math.floor(Number(S.endless?.synced) || 0)),
+  };
+  saveEndless();
+}
+
+/** Highest endless level this device has cleared. */
+function localCleared() {
+  return Math.max(0, Math.floor(Number(S.endless?.max) || 0));
+}
+
+function saveEndless() {
+  if (store.write("endless", S.endless)) return true;
+  warnStorageOnce();
+  return false;
 }
 
 /**
- * Pull the account's endless progress and adopt it when it is ahead of this
- * device. Progress is per Discord account on the server and per origin in
- * localStorage, so a fresh Activity session or a new device would otherwise
- * start the climb over at level 1 even though the server remembers more.
+ * localStorage can be unavailable (private mode, a full quota). The climb then
+ * exists only in memory, so the player has to know before closing the game.
  */
+function warnStorageOnce() {
+  if (S.storageWarned) return;
+  S.storageWarned = true;
+  toast("This browser is not saving progress — keep the game open until it syncs", 5200);
+}
+
+/**
+ * The account's cleared level, from whichever identity this session has.
+ * A signed-in Activity reads by Discord account; a web player reads by its
+ * anonymous id. Both are the same row the progress write creates, so the
+ * climb survives a reload on either surface.
+ */
+async function readServerProgress() {
+  const headers = {};
+  let url = "/api/progress";
+  const token = await authToken();
+  if (token) {
+    headers.authorization = `Bearer ${token}`;
+  } else if (identityUnavailable()) {
+    const error = new Error("discord_identity_unavailable");
+    error.status = 0;
+    error.retryable = true;
+    throw error;
+  } else {
+    url = `/api/progress?playerId=${encodeURIComponent(S.playerId)}`;
+  }
+  const response = await fetch(url, { headers, cache: "no-store" });
+  if (!response.ok) {
+    const error = new Error(`http_${response.status}`);
+    error.status = response.status;
+    error.retryable = response.status >= 500 || response.status === 429;
+    throw error;
+  }
+  const data = await response.json();
+  return Math.max(0, Math.floor(Number(data?.cleared) || 0));
+}
+
+/**
+ * Reconcile this device's climb with the account's copy in both directions.
+ *
+ * Progress is per Discord account on the server and per origin in
+ * localStorage, so the two drift: a fresh Activity session starts at level 1
+ * on a fresh device, and a climb played through a dead spot exists only
+ * locally. The server is the durable copy, this device is where the play
+ * happened, and neither may silently win:
+ *
+ *   server ahead  -> adopt it (a reload or a new device keeps the climb)
+ *   local ahead   -> replay the missing levels from the outbox
+ *
+ * The outbox is acknowledged per level: `S.endless.synced` is the last level
+ * the server confirmed, so a lost response just means the same small chain is
+ * sent again. `POST /api/progress` accepts that chain as long as it starts at
+ * the server's next level, and posts milestones for every tenth level inside
+ * it — which is how a milestone reached in a dead spot is delivered later
+ * instead of vanishing.
+ */
+/** Take the account's climb when it is ahead of this device. */
+function adoptServerProgress(server) {
+  S.endless = {
+    ...S.endless,
+    max: server,
+    level: Math.max(Number(S.endless.level) || 1, server + 1),
+    synced: server,
+  };
+  saveEndless();
+  refreshHome();
+}
+
 async function syncProgress() {
-  if (!S.discord?.token) return;
+  let server = null;
   try {
-    const response = await fetch("/api/progress", {
-      headers: { authorization: `Bearer ${S.discord.token}` },
-      cache: "no-store",
-    });
-    if (!response.ok) return;
-    const data = await response.json();
-    const serverLevel = Math.max(1, Number(data?.level) || 1);
-    const localLevel = Math.max(1, Number(S.endless?.level) || 1);
-    if (serverLevel <= localLevel) return;
-    S.endless = {
-      ...S.endless,
-      level: serverLevel,
-      max: Math.max(Number(S.endless?.max) || 0, serverLevel - 1),
-    };
-    store.write("endless", S.endless);
-    refreshHome();
+    server = await readServerProgress();
   } catch {
-    /* offline: keep the local climb */
+    return; // offline or no identity yet: local state is still complete
+  }
+  if (server > localCleared()) {
+    adoptServerProgress(server);
+    return;
+  }
+  S.endless = { ...S.endless, synced: Math.max(Number(S.endless.synced) || 0, server) };
+  saveEndless();
+  if (localCleared() > server) {
+    queueProgress(localCleared());
+    await flushPending();
   }
 }
 
@@ -289,8 +392,29 @@ function sessionKey(mode) {
   return `session.${mode}`;
 }
 
+function levelKey(mode) {
+  return `level.${mode}`;
+}
+
+/**
+ * The full level this device is playing, kept next to the session. The manifest
+ * can be missing (offline reload), rebuilt, or a deploy ahead of the cached
+ * copy; rebuilding from it would then produce a different fingerprint and the
+ * saved board would be discarded mid-level. The fingerprint is still checked,
+ * so only the exact same board is ever restored.
+ */
+function storedLevel(mode) {
+  const saved = store.read(levelKey(mode), null);
+  if (!saved || typeof saved !== "object" || !saved.cards || !saved.deal) return null;
+  return saved;
+}
+
 function openLevel(level, mode) {
   const saved = store.read(sessionKey(mode), null);
+  const cachedLevel = storedLevel(mode);
+  if (cachedLevel && cachedLevel.id === level.id && cachedLevel.fingerprint === level.fingerprint) {
+    level = cachedLevel;
+  }
   let game = null;
   let undoStack = [];
 
@@ -314,12 +438,16 @@ function openLevel(level, mode) {
   S.level = level;
   S.game = game;
   S.history = undoStack;
+  S.selection = null;
   S.view = "game";
   els.home.hidden = true;
   els.game.hidden = false;
   history.replaceState(null, "", location.pathname);
   renderGame();
   saveSession();
+  store.write(levelKey(mode), level);
+  warmIcons(level);
+  schedulePreload();
 
   if (game.status === "won") S.dismissed = true;
   if (game.status === "lost") S.dismissed = true;
@@ -340,6 +468,56 @@ function saveSession() {
     dismissed: S.dismissed,
     savedAt: Date.now(),
   });
+}
+
+/* ------------------------------------------------------------------ icons */
+
+/**
+ * Cache the picture cards this board can show, then re-render once. Cards use
+ * their word until the bytes are local, so this call only decides when the
+ * pictures appear, never whether the board is playable.
+ */
+async function warmIcons(level) {
+  const files = iconFilesForLevel(level);
+  if (!files.length) return;
+  const loaded = await preloadIcons(files);
+  if (loaded) refreshIcons();
+}
+
+function refreshIcons() {
+  // Never rebuild the board under a finger; the next render picks the icons up.
+  if (S.view !== "game" || !S.game || S.drag) return;
+  renderGame();
+}
+
+/**
+ * Warm the next few boards while the device is idle. Levels are pure functions
+ * of the manifest, so only the picture SVGs cost a request (~15 small files per
+ * board). Bounded to PRELOAD_AHEAD endless levels plus today's daily, which is
+ * enough to keep playing through a short dead spot without preloading the whole
+ * manifest.
+ */
+function schedulePreload() {
+  if (!S.manifest) return;
+  const run = () => {
+    preloadUpcoming().catch(() => {});
+  };
+  if ("requestIdleCallback" in window) window.requestIdleCallback(run, { timeout: 5000 });
+  else setTimeout(run, 1500);
+}
+
+async function preloadUpcoming() {
+  const manifest = S.manifest;
+  const levels = [];
+  const next = Math.max(1, Number(S.endless.level) || 1);
+  for (let index = next; index < next + PRELOAD_AHEAD; index += 1) {
+    levels.push(buildLevel("endless", index, manifest?.endless?.[index]));
+  }
+  const date = utcDate();
+  levels.push(buildLevel("daily", date, manifest?.daily?.[date]));
+  const files = levels.flatMap((level) => iconFilesForLevel(level));
+  const loaded = await preloadIcons(files);
+  if (loaded) refreshIcons();
 }
 
 /* ------------------------------------------------------------------ render */
@@ -376,7 +554,14 @@ function renderGame(event = null) {
 function cardInner(card) {
   let inner = "";
   if (card.icon) {
-    inner = `<img class="tcard-icon" src="/icons/twemoji/${esc(card.icon)}" alt="" draggable="false" decoding="async"><span class="sr-only">${esc(card.label)}</span>`;
+    // Only draw the picture when its bytes are already local. Pointing an <img>
+    // at the network left a blank card face until the SVG arrived; the word is
+    // always available, so an uncached picture falls back to it and warmIcons
+    // re-renders as soon as the icon is cached.
+    const src = iconSrc(card.icon);
+    inner = src
+      ? `<img class="tcard-icon" src="${esc(src)}" alt="" draggable="false" decoding="async"><span class="sr-only">${esc(card.label)}</span>`
+      : esc(card.label);
   } else {
     inner = esc(card.label);
   }
@@ -384,6 +569,13 @@ function cardInner(card) {
     inner += `<svg class="mini-crown" viewBox="0 0 48 48" aria-hidden="true"><use href="#i-crown"/></svg>`;
   }
   return inner;
+}
+
+/** True when `S.selection` offers a destination of this zone and index. */
+function selectionAllows(zone, index) {
+  return (S.selection?.targets ?? []).some((target) =>
+    zone === "foundation" ? target.zone === zone && target.slot === index : target.zone === zone && target.col === index,
+  );
 }
 
 function renderWaste() {
@@ -399,10 +591,13 @@ function renderWaste() {
       .map((id, index) => {
         const top = index === cards.length - 1;
         const card = meta(S.level, id);
-        const cls = top ? "waste-card top" : "waste-card";
+        const selected = top && S.selection?.cards.some((held) => held.id === id);
+        const cls = ["waste-card"];
+        if (top) cls.push("top");
+        if (selected) cls.push("selected");
         const categoryTitle = S.level.categoryMap[card.categoryId]?.title ?? "";
         const name = categoryTitle && categoryTitle !== card.label ? `${card.label} — ${categoryTitle}` : card.label;
-        return `<div class="${cls}" ${top ? 'data-src="waste" role="button" tabindex="0"' : ""} data-card-id="${esc(id)}" title="${esc(card.label)}" aria-label="${esc(name)}">${cardInner(card)}</div>`;
+        return `<div class="${cls.join(" ")}" ${top ? 'data-src="waste" role="button" tabindex="0"' : ""} data-card-id="${esc(id)}" title="${esc(card.label)}" aria-label="${esc(name)}">${cardInner(card)}</div>`;
       })
       .join("");
   }
@@ -438,13 +633,14 @@ function renderFoundations(event) {
   const game = S.game;
   els.foundations.innerHTML = game.foundations
     .map((foundation, slot) => {
+      const droppable = selectionAllows("foundation", slot) ? " droppable" : "";
       if (!foundation) {
-        return `<div class="slot empty" data-drop="foundation:${slot}" aria-label="Empty category slot">
+        return `<div class="slot empty${droppable}" data-drop="foundation:${slot}" aria-label="Empty category slot">
           <svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-crown"/></svg>
         </div>`;
       }
       const category = S.level.categoryMap[foundation.categoryId];
-      return `<div class="slot filled" data-drop="foundation:${slot}">${catCardHTML(category, foundation.count)}</div>`;
+      return `<div class="slot filled${droppable}" data-drop="foundation:${slot}">${catCardHTML(category, foundation.count)}</div>`;
     })
     .join("");
 
@@ -496,6 +692,7 @@ function renderTableau(event) {
           if (!card.up) classes.push("down");
           if (cardMeta.kind === "cat") classes.push("is-cat");
           if (event && event.flipped === card.id) classes.push("flip");
+          if (S.selection?.cards.some((held) => held.id === card.id)) classes.push("selected");
           const style = `top:${top}px;z-index:${index + 1};`;
           const cursor = card.up && (runStart || isTop) ? ` data-src="tableau:${colIndex}:${index}"` : "";
           const inner = card.up ? cardInner(cardMeta) : "";
@@ -506,7 +703,7 @@ function renderTableau(event) {
           return `<div class="${classes.join(" ")}" draggable="false" style="${style}"${cursor}${attrs}>${inner}</div>`;
         })
         .join("");
-      return `<div class="col" data-drop="tableau:${colIndex}" data-col="${colIndex}" style="min-height:${heightFor(column)}px">${cards}</div>`;
+      return `<div class="col${selectionAllows("tableau", colIndex) ? " droppable" : ""}" data-drop="tableau:${colIndex}" data-col="${colIndex}" style="min-height:${heightFor(column)}px">${cards}</div>`;
     })
     .join("");
 }
@@ -549,6 +746,7 @@ function doMove(move) {
   S.history.push(before);
   if (S.history.length > MAX_HISTORY) S.history.shift();
   S.game = result.state;
+  S.selection = null;
   S.dismissed = false;
   const event = result.event;
 
@@ -584,15 +782,14 @@ function finishLevel(won) {
       S.endless.level = cleared + 1;
       S.endless.wins = (S.endless.wins || 0) + 1;
     }
-    S.endless.max = Math.max(S.endless.max || 0, cleared);
-    store.write("endless", S.endless);
-    const payload = { playerId: S.playerId, name: S.settings.name || "", level: cleared, movesLeft: S.game.movesLeft };
-    api("/api/progress", payload).then((data) => {
-      if (data?.milestone) {
-        setShareNote(`Level ${cleared} milestone posted to Discord`);
-        toast(`Level ${cleared} cleared · posted to Discord`);
-      }
-    }).catch(() => queueRequest("/api/progress", payload));
+    S.endless.max = Math.max(localCleared(), cleared);
+    saveEndless();
+    // Drop the level in the outbox first, then try to send it. A dead spot at
+    // the moment of the clear leaves a durable record instead of a lost write,
+    // and the flush retries on reconnect instead of waiting for a reload.
+    queueProgress(S.endless.max);
+    flushPending().then(() => announcePendingSync());
+    schedulePreload();
   }
 
   if (level.mode === "daily") {
@@ -602,7 +799,10 @@ function finishLevel(won) {
     const result = { won, movesUsed: S.game.movesUsed, movesLeft: S.game.movesLeft };
     const best = !previous || (result.won && !previous.won) || (result.won === previous.won && result.movesLeft > previous.movesLeft);
     if (best) S.daily.result = result;
-    if (!S.daily.submitted) {
+    // A fallback board is not the daily everyone else is playing (it only
+    // happens when the manifest is missing and no copy is cached), so it must
+    // not be recorded as a result for the day.
+    if (!S.daily.submitted && level.fromManifest !== false) {
       const payload = {
         playerId: S.playerId,
         name: S.settings.name || "",
@@ -611,19 +811,11 @@ function finishLevel(won) {
         movesUsed: result.movesUsed,
         movesLeft: result.movesLeft,
       };
-      // `submitted` is the once-per-day guard, so it may only be set after the
-      // write actually landed. Marking it first meant one failed or downgraded
-      // request burned the day with nothing on the leaderboard.
-      api("/api/daily/result", payload).then((data) => {
-        S.daily.submitted = true;
-        store.write("daily", S.daily);
-        if (data) {
-          S.dailyStats = { ...data, date };
-          // S.shareStats already reports "Posted to Discord" or "Saved ·
-          // channel post unavailable"; the note is owned there.
-          if (S.shareStats) S.shareStats(S.dailyStats);
-        }
-      }).catch(() => queueRequest("/api/daily/result", payload));
+      // The outbox is checked by the same rule as progress: the daily endpoint
+      // upserts, so replaying a result is safe. `submitted` is only set after a
+      // flush lands, so one failed request cannot burn the day.
+      queueRequest("/api/daily/result", payload);
+      flushPending().then(() => announcePendingSync());
     }
     store.write("daily", S.daily);
     refreshHome();
@@ -650,6 +842,7 @@ function undo() {
   restored.hintsLeft = current.hintsLeft;
   restored.status = restored.cleared.length === S.level.categories.length ? "won" : "playing";
   S.game = restored;
+  S.selection = null;
   S.dismissed = false;
   closeModal();
   saveAndRender({ cleared: null, flipped: null });
@@ -668,6 +861,7 @@ function useHint() {
     return;
   }
   S.game.hintsLeft -= 1;
+  S.selection = null;
   saveAndRender();
   highlightMove(hint);
   sfx("draw");
@@ -703,16 +897,99 @@ function highlightMove(move) {
   bump(10);
 }
 
+function sameSource(a, b) {
+  if (!a || !b || a.zone !== b.zone) return false;
+  if (a.zone === "waste") return true;
+  return a.col === b.col && a.index === b.index;
+}
+
+function stripSelectionMarks() {
+  for (const node of document.querySelectorAll(".selected")) node.classList.remove("selected");
+  for (const node of document.querySelectorAll(".droppable")) node.classList.remove("droppable");
+}
+
+function clearSelection({ render = true } = {}) {
+  if (!S.selection) return;
+  S.selection = null;
+  if (render && S.view === "game" && S.game) renderGame();
+  else stripSelectionMarks();
+}
+
+function tipSelectOnce() {
+  if (store.read("tip.select", false)) return;
+  store.write("tip.select", true);
+  toast("Tap a highlighted slot or column to place it", 3200);
+}
+
+/**
+ * A tap picks a card up; it never guesses where the card wants to go. The
+ * player picks the destination, so tapping a word is a decision rather than an
+ * automatic answer. A second tap on the same card puts it back down.
+ */
 function handleTap(source) {
   if (!S.game || S.game.status !== "playing") return;
-  const move = autoMoveFor(S.level, S.game, source);
-  if (!move) {
-    sfx("invalid");
-    toast(source.zone === "waste" ? "No matching category open" : "No valid target for that card");
-    bump(20);
+  if (sameSource(S.selection?.source, source)) {
+    clearSelection();
     return;
   }
-  doMove(move);
+  const run = sourceRun(source);
+  const targets = targetsFor(S.level, S.game, source);
+  if (!run || !targets.length) {
+    clearSelection({ render: false });
+    sfx("invalid");
+    toast(source.zone === "waste" ? "No open category or column for that card" : "No legal destination for those cards");
+    bump(20);
+    const id = source.zone === "waste"
+      ? S.game.waste[S.game.waste.length - 1]
+      : S.game.tableau[source.col]?.[source.index]?.id;
+    const node = id ? document.querySelector(`[data-card-id="${id}"]`) : null;
+    if (node) {
+      node.classList.add("wiggle");
+      setTimeout(() => node.classList.remove("wiggle"), 320);
+    }
+    return;
+  }
+  S.selection = { source, cards: run.cards, targets };
+  renderGame();
+  beep(520, 0.04, "triangle", 0.022);
+  bump(6);
+  tipSelectOnce();
+}
+
+/** Play the selected cards onto a tapped destination, or reject it. */
+function playSelectionOn(dropText) {
+  const selection = S.selection;
+  if (!selection) return false;
+  const [zone, indexText] = String(dropText).split(":");
+  const index = Number(indexText);
+  const target = zone === "foundation" ? { zone: "foundation", slot: index } : { zone: "tableau", col: index };
+  const allowed = selection.targets.some((candidate) =>
+    candidate.zone === target.zone &&
+    (target.zone === "foundation" ? candidate.slot === target.slot : candidate.col === target.col),
+  );
+  if (!allowed) {
+    clearSelection();
+    sfx("invalid");
+    bump(18);
+    return false;
+  }
+  S.selection = null;
+  return doMove({ type: "play", from: selection.source, to: target });
+}
+
+function onBoardClick(event) {
+  if (S.view !== "game" || !S.game || !S.selection || S.game.status !== "playing") return;
+  // Cards are handled on pointerup so a tap can still turn into a drag.
+  if (event.target.closest("[data-src]")) return;
+  const hit = event.target.closest("[data-drop]");
+  if (!hit) {
+    clearSelection();
+    return;
+  }
+  if (playSelectionOn(hit.dataset.drop)) return;
+  hit.classList.add("wiggle");
+  setTimeout(() => hit.classList.remove("wiggle"), 320);
+  toast("That card cannot go there");
 }
 
 /* ------------------------------------------------------------------ drag */
@@ -764,6 +1041,9 @@ function onPointerDown(event) {
 
 function beginDrag() {
   const drag = S.drag;
+  // A drag replaces any tap selection; drop targets are computed fresh.
+  S.selection = null;
+  stripSelectionMarks();
   const rect = drag.node.getBoundingClientRect();
   const width = rect.width || 84;
   const ghost = document.createElement("div");
@@ -915,6 +1195,11 @@ function setShareNote(text) {
   if (note) note.textContent = text;
 }
 
+/** True while this device still owes the server a write for that day. */
+function hasPendingWrite(path, date) {
+  return S.pending.some((item) => item.path === path && (date === undefined || item.body?.date === date));
+}
+
 function showResult(won) {
   const level = S.level;
   const game = S.game;
@@ -983,6 +1268,12 @@ function showResult(won) {
     }
   } else if (daily && S.daily.submitted) {
     setShareNote("Saved to the daily leaderboard");
+  } else if (daily && level.fromManifest === false) {
+    setShareNote("Saved board · result not recorded");
+  } else if (daily && hasPendingWrite("/api/daily/result", level.key)) {
+    setShareNote("Saved on this device · sends when connected");
+  } else if (!daily && hasPendingWrite("/api/progress")) {
+    setShareNote("Saved on this device · sends when connected");
   }
   S.shareStats = (data) => {
     if (!data || data.date !== level.key) return;
@@ -998,6 +1289,7 @@ function retryLevel() {
   closeModal();
   S.game = createState(level);
   S.history = [];
+  S.selection = null;
   S.dismissed = false;
   renderGame();
   saveSession();
@@ -1036,14 +1328,14 @@ function showHowTo() {
     <ul class="rules">
       <li><span class="rule-num">1</span><span><b>Open a category.</b> Drag a gold category card into an empty slot at the top. Its counter starts at 0.</span></li>
       <li><span class="rule-num">2</span><span><b>Collect its words.</b> Drop words of that category onto the pile. A run of same-category cards goes on as <b>one move</b>, so a whole category can clear at once. It clears at N of N.</span></li>
-      <li><span class="rule-num">3</span><span><b>Build in the tableau.</b> Every face-up card below the one you grab comes with it — the pile moves as one block, for one move. Drop a pile on an empty column or onto a card of the same category. Tap a card to auto-move it.</span></li>
+      <li><span class="rule-num">3</span><span><b>Build in the tableau.</b> Every face-up card below the one you grab comes with it — the pile moves as one block, for one move. Drop a pile on an empty column or onto a card of the same category. Tapping a card picks it up; then tap the slot or column you want it in.</span></li>
       <li><span class="rule-num">4</span><span><b>Park and draw.</b> A category card can also wait on an empty column. Tap the blue deck to draw; when it runs out, tap it to recycle the waste pile.</span></li>
     </ul>
     <div class="card-note">
       <div class="mini-cat"><span>1/5</span><b>Horror</b></div>
       <span>The gold card is a category. The tiny tab above it is the theme it came from. A crown badge always marks a category card.</span>
     </div>
-    <p style="font-size:12px;color:#97a0ad">A flip is free. A wrong drop costs nothing but a shake. Undo and hints are limited per board.</p>
+    <p style="font-size:12px;color:#97a0ad">A flip is free. A wrong drop costs nothing but a shake. Undo and hints are limited per board. Tapping never moves a card for you: you always choose the destination.</p>
     <div class="actions"><button class="btn btn-primary" data-close>Got it</button></div>
   `;
   mountSheet(html);
@@ -1110,7 +1402,7 @@ function showSettings() {
       }, 2600);
       return;
     }
-    S.endless = { level: 1, max: 0, wins: 0 };
+    S.endless = { level: 1, max: 0, wins: 0, synced: 0 };
     store.write("endless", S.endless);
     store.remove("session.endless");
     refreshHome();
@@ -1145,7 +1437,7 @@ function identityUnavailable() {
   return S.inDiscord && !S.discord?.token;
 }
 
-async function api(path, body) {
+async function api(path, body, { keepalive = false } = {}) {
   const headers = { "content-type": "application/json" };
   const token = await authToken();
   if (token) headers.authorization = `Bearer ${token}`;
@@ -1161,6 +1453,7 @@ async function api(path, body) {
     method: "POST",
     headers,
     body: JSON.stringify(body),
+    keepalive,
   });
   let data = null;
   try {
@@ -1176,30 +1469,201 @@ async function api(path, body) {
   return data;
 }
 
-function queueRequest(path, body) {
-  if (S.pending.length >= 12) return;
-  S.pending.push({ path, body, at: Date.now() });
+/* -------------------------------------------------------------- outbox */
+
+const OUTBOX_MAX = 24;
+
+function outboxKey(path, body) {
+  if (path === "/api/progress") return "progress";
+  return `${path}:${body?.date ?? ""}`;
+}
+
+function saveOutbox() {
   store.write("pending", S.pending);
 }
 
-async function flushPending() {
-  if (!S.pending.length) return;
-  const remaining = [];
-  for (const item of S.pending) {
-    try {
-      await api(item.path, item.body);
-    } catch (error) {
-      // Drop requests the Worker refused on purpose (bad input, forbidden);
-      // keep everything retryable, including a missing Discord identity, which
-      // carries status 0 and must not be treated as a client error.
-      if (!error.retryable && error.status >= 400 && error.status < 500 && error.status !== 429) {
-        continue;
-      }
-      remaining.push(item);
+/** Rebuild the outbox from whatever an older build persisted. */
+function normalizeOutbox() {
+  const items = Array.isArray(S.pending) ? S.pending : [];
+  const byKey = new Map();
+  for (const item of items) {
+    if (!item || typeof item.path !== "string" || !item.path.startsWith("/api/")) continue;
+    const key = item.key || outboxKey(item.path, item.body);
+    const at = Number(item.at) || Date.now();
+    const previous = byKey.get(key);
+    if (!previous) {
+      byKey.set(key, { ...item, key, at });
+      continue;
     }
+    // Older builds queued one progress entry per cleared level; collapse them
+    // into the single chain the Worker expects.
+    const body = { ...previous.body, ...item.body };
+    if (key === "progress") {
+      const level = Math.max(Number(previous.body?.level) || 0, Number(item.body?.level) || 0);
+      body.level = level;
+      body.from = Math.min(
+        Number(previous.body?.from) || level,
+        Number(item.body?.from) || level,
+      );
+    }
+    previous.body = body;
+    previous.at = Math.max(previous.at, at);
   }
-  S.pending = remaining;
-  store.write("pending", S.pending);
+  S.pending = [...byKey.values()];
+  saveOutbox();
+}
+
+/**
+ * Record a write in the durable outbox. Progress is one merged entry: the
+ * chain `from..level` is the run of levels this device believes the server has
+ * not seen, so a burst of offline clears becomes a single request.
+ */
+function queueRequest(path, body) {
+  const key = outboxKey(path, body);
+  const existing = S.pending.find((item) => item.key === key);
+  if (existing) {
+    existing.body = { ...existing.body, ...body };
+    existing.at = Date.now();
+  } else {
+    if (S.pending.length >= OUTBOX_MAX) S.pending.shift();
+    S.pending.push({ key, path, body, at: Date.now() });
+  }
+  saveOutbox();
+}
+
+/**
+ * Queue the climb for delivery, starting at the server's next level. `from` is
+ * what lets the Worker tell a legitimate catch-up from a client whose state has
+ * drifted ahead of the account; it never skips a level.
+ */
+function queueProgress(cleared) {
+  const top = Math.max(0, Math.floor(Number(cleared) || 0));
+  const synced = Math.max(0, Math.floor(Number(S.endless.synced) || 0));
+  if (top <= synced) return;
+  queueRequest("/api/progress", {
+    playerId: S.playerId,
+    name: S.settings.name || "",
+    level: top,
+    from: synced + 1,
+  });
+}
+
+function onProgressSaved(item, data) {
+  const cleared = Math.max(0, Math.floor(Number(data?.level) || 0));
+  if (cleared) {
+    S.endless = { ...S.endless, synced: Math.max(Number(S.endless.synced) || 0, cleared) };
+    saveEndless();
+  }
+  const posted = Array.isArray(data?.milestones)
+    ? data.milestones.map(Number).filter((level) => level > 0)
+    : data?.milestone
+      ? [Number(item.body.level)]
+      : [];
+  if (!posted.length) return;
+  const top = Math.max(...posted);
+  setShareNote(`Level ${top} milestone posted to Discord`);
+  toast(`Level ${top} milestone posted to Discord`);
+}
+
+function onDailySaved(item, data) {
+  const date = item.body?.date;
+  if (date && S.daily.date === date && !S.daily.submitted) {
+    S.daily.submitted = true;
+    store.write("daily", S.daily);
+  }
+  if (date && S.level?.mode === "daily" && S.level.key === date) {
+    S.dailyStats = { ...(data || {}), date };
+    if (S.shareStats) S.shareStats(S.dailyStats);
+  }
+}
+
+/** Say once, right after a win, when the result is still only local. */
+function announcePendingSync() {
+  if (!S.pending.length) return;
+  toast(navigator.onLine === false ? "Saved on this device · sends when connected" : "Saved on this device · retrying sync", 3600);
+}
+
+/**
+ * Last-gasp delivery when the page is going away. `keepalive` lets the request
+ * outlive the document, and both endpoints are idempotent, so an extra copy is
+ * harmless. This is the difference between "closed the Activity while the
+ * signal was gone" and losing the clear.
+ */
+function deliverOnUnload() {
+  if (!S.pending.length || navigator.onLine === false) return;
+  for (const item of S.pending) {
+    api(item.path, item.body, { keepalive: true }).catch(() => {});
+  }
+}
+
+function isPermanentWriteError(error) {
+  return error.status >= 400 && error.status < 500 && error.status !== 429;
+}
+
+/**
+ * Flush the outbox oldest-first. Each entry stays until the Worker answers, so
+ * a lost connection, a closed tab or a 5xx retries the same write later.
+ * Progress has one extra repair path: a 400 means the account is ahead of this
+ * device's chain (another device wrote, or the outbox is stale), so it resyncs
+ * and rebuilds the chain from the server's level instead of dropping the climb.
+ */
+async function flushPending() {
+  if (S.flushing || !S.pending.length) return;
+  S.flushing = true;
+  try {
+    for (const item of [...S.pending]) {
+      if (!S.pending.includes(item)) continue;
+      // Snapshot the body: a clear that lands while this request is in flight
+      // merges into the same entry and must not be dropped with the response.
+      const sent = item.body;
+      try {
+        const data = await api(item.path, sent);
+        if (item.body === sent) {
+          S.pending = S.pending.filter((entry) => entry !== item);
+          saveOutbox();
+        }
+        if (item.path === "/api/progress") onProgressSaved(item, data);
+        else if (item.path === "/api/daily/result") onDailySaved(item, data);
+      } catch (error) {
+        if (item.path === "/api/progress" && error.status === 400) {
+          let server = null;
+          try {
+            server = await readServerProgress();
+          } catch {
+            server = null;
+          }
+          if (server === null) continue; // keep it and try again later
+          if (server > localCleared()) {
+            adoptServerProgress(server);
+            S.pending = S.pending.filter((entry) => entry !== item);
+            saveOutbox();
+            continue;
+          }
+          S.endless = { ...S.endless, synced: server };
+          saveEndless();
+          if (localCleared() <= server) {
+            S.pending = S.pending.filter((entry) => entry !== item);
+            saveOutbox();
+          } else {
+            item.body.from = server + 1;
+            item.body.level = Math.max(Number(item.body.level) || 0, server + 1);
+            saveOutbox();
+          }
+          continue;
+        }
+        // Drop writes the Worker refused on purpose (bad input, stale date);
+        // keep everything retryable, including a missing Discord identity,
+        // which carries status 0 and must not be treated as a client error.
+        if (isPermanentWriteError(error)) {
+          S.pending = S.pending.filter((entry) => entry !== item);
+          saveOutbox();
+        }
+      }
+    }
+  } finally {
+    S.flushing = false;
+  }
+  if (S.view === "home") refreshHome();
 }
 
 /* ------------------------------------------------------------------ boot */
@@ -1221,12 +1685,29 @@ function bind() {
     else if (S.game.waste.length) doMove({ type: "recycle" });
   });
   els.board.addEventListener("pointerdown", onPointerDown);
+  els.board.addEventListener("click", onBoardClick);
   window.addEventListener("keydown", (event) => {
     if (S.view !== "game") return;
     if (event.key === "u" || event.key === "U") undo();
     if (event.key === "h" || event.key === "H") useHint();
-    if (event.key === "Escape") closeModal();
+    if (event.key === "Escape") {
+      if (S.selection) clearSelection();
+      else closeModal();
+    }
   });
+  // Reconnect is the moment a climb played through a dead spot can be
+  // delivered; visibility is the moment a backgrounded Activity comes back.
+  window.addEventListener("online", () => {
+    flushPending().then(() => syncProgress());
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      flushPending().then(() => syncProgress());
+    } else {
+      flushPending();
+    }
+  });
+  window.addEventListener("pagehide", deliverOnUnload);
   document.addEventListener("contextmenu", (event) => {
     if (event.target.closest(".tcard, .waste-card")) event.preventDefault();
   });
@@ -1254,6 +1735,8 @@ function updateDiscordChip() {
 }
 
 async function boot() {
+  normalizeEndless();
+  normalizeOutbox();
   bind();
   refreshHome();
   S.discordReady = initDiscord()
@@ -1263,8 +1746,7 @@ async function boot() {
       if (context) {
         refreshHome();
         syncProgress();
-      }
-      else if (S.inDiscord) toast("Discord sign-in failed — playing as a guest", 4200);
+      } else if (S.inDiscord) toast("Discord sign-in failed — playing as a guest", 4200);
       return context;
     })
     .catch(() => null);
@@ -1272,13 +1754,19 @@ async function boot() {
   const wantMode = params.get("mode");
 
   try {
-    S.manifest = await fetchManifest();
+    const { manifest, offline } = await loadManifest();
+    S.manifest = manifest;
+    if (offline) toast("Weak connection · playing from saved boards", 3600);
   } catch {
     S.manifest = null;
     if (wantMode) toast("Offline boards: sharing and Discord are paused");
   }
   refreshHome();
-  flushPending();
+
+  // Reconcile with the account before replaying writes, so the outbox chain
+  // starts at the server's next level instead of a guessed one.
+  syncProgress().finally(() => flushPending());
+  schedulePreload();
 
   if (wantMode === "daily" || params.has("daily")) startDaily();
   else if (wantMode === "endless") startEndless();

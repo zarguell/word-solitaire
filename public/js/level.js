@@ -451,18 +451,24 @@ export function buildLevel(mode, key, entry) {
       const built = entry.safe
         ? buildSafe({ seed: entry.s >>> 0, params, categories, maxMoves: entry.m })
         : buildNatural({ seed: entry.s >>> 0, params, categories, maxMoves: entry.m });
-      return finalize(built.level, mode, key);
+      return { ...finalize(built.level, mode, key), fromManifest: true };
     }
   }
   return makeFallback(mode, key);
 }
 
+/**
+ * The procedural board used past the end of the manifest or when the manifest
+ * cannot be read. It is deterministic and solvable, but it is not the board
+ * everyone else is playing, so `fromManifest: false` keeps a daily result off
+ * the leaderboard instead of recording a score for a board nobody else saw.
+ */
 export function makeFallback(mode, key) {
   const params = difficultyFor(mode, key);
   const seed = hashString(`word-solitaire:fallback:${mode}:${key}`);
   const categories = selectCategories(makeRng(seed), params.categories);
   const built = buildSafe({ seed, params, categories });
-  return finalize(built.level, mode, key);
+  return { ...finalize(built.level, mode, key), fromManifest: false };
 }
 
 function finalize(level, mode, key) {
@@ -475,8 +481,70 @@ function finalize(level, mode, key) {
   };
 }
 
-export async function fetchManifest() {
-  const response = await fetch("/data/levels.json", { cache: "no-cache" });
-  if (!response.ok) throw new Error(`manifest_${response.status}`);
-  return response.json();
+/**
+ * The manifest is the only data the client needs to build any board, so it is
+ * kept locally: a reload on a weak connection used to lose today's daily and
+ * fall back to a procedural board, which is a different board from everyone
+ * else's and a different fingerprint from the one the saved session pointed at.
+ * A cached copy lets the level you are on (and the day's daily) survive an
+ * offline reload. `/data/levels.json` is ~200 KB; the cap leaves room for it
+ * while refusing to fill localStorage if the manifest ever grows out of hand.
+ */
+const MANIFEST_CACHE_KEY = "ws.manifest.v1";
+const MANIFEST_CACHE_MAX_CHARS = 1500000;
+
+function manifestStorage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The last manifest this device saw, or null. */
+export function cachedManifest() {
+  try {
+    const raw = manifestStorage()?.getItem(MANIFEST_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    if (!parsed.daily || !parsed.endless) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function cacheManifest(text) {
+  const store = manifestStorage();
+  if (!store || typeof text !== "string" || text.length > MANIFEST_CACHE_MAX_CHARS) return;
+  try {
+    // The same deploy serves the same manifest; skip the 200 KB rewrite when
+    // the cached copy is already current.
+    if (store.getItem(MANIFEST_CACHE_KEY) === text) return;
+    store.setItem(MANIFEST_CACHE_KEY, text);
+  } catch {
+    /* quota: the live fetch still worked for this session */
+  }
+}
+
+/**
+ * Load the level manifest, falling back to the cached copy when the network
+ * fails. Returns `{ manifest, offline }` so the UI can say it is playing from
+ * cache instead of pretending the fetch worked.
+ */
+export async function loadManifest() {
+  try {
+    const response = await fetch("/data/levels.json", { cache: "no-cache" });
+    if (!response.ok) throw new Error(`manifest_${response.status}`);
+    const text = await response.text();
+    const manifest = JSON.parse(text);
+    if (!manifest?.daily || !manifest?.endless) throw new Error("manifest_invalid");
+    cacheManifest(text);
+    return { manifest, offline: false };
+  } catch (error) {
+    const cached = cachedManifest();
+    if (cached) return { manifest: cached, offline: true };
+    throw error;
+  }
 }
