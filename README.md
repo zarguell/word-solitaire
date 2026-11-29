@@ -178,18 +178,19 @@ for a runner whose token can edit D1; the Workers Builds deploy stays Worker-onl
    ```
 
 `wrangler.jsonc` binds `word-solitaire.sechostlab.com` as a Worker custom
-domain; the DNS record and certificate are created on deploy. Cron triggers are
-UTC-only while the board resets at midnight Eastern, so each event is scheduled
-at both possible UTC hours and the Worker acts only on the run inside the
-Eastern window:
+domain; the DNS record and certificate are created on deploy. The board resets
+at midnight Eastern, but cron triggers are UTC-only. Two expressions cover both
+DST offsets for both events, and the Worker acts only when the Eastern clock
+matches:
 
-| Event | UTC crons | Eastern time |
+| Event | Cron | Eastern time |
 | --- | --- | --- |
-| Daily boards | `5 4 * * *`, `5 5 * * *` | 00:05 EDT / 00:05 EST |
-| Daily summaries | `55 3 * * *`, `55 4 * * *` | 23:55 EDT / 23:55 EST |
+| Daily boards | `5 4,5 * * *` | 00:05 EDT / 00:05 EST |
+| Daily summaries | `55 3,4 * * *` | 23:55 EDT / 23:55 EST |
 
-The off-window run is a no-op, which also gives a one-hour retry if the first
-post failed.
+That is four invocations a day and two triggers, under the Workers Free plan's
+five-cron-per-account limit. The off-offset run is a no-op; the other acts, and
+in the summer slot it doubles as a one-hour retry.
 
 5. Register the commands:
 

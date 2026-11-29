@@ -129,8 +129,8 @@ Activity.
 The board resets at midnight Eastern (EST/EDT, so 05:00 UTC in winter and 04:00
 UTC in summer). The bot posts the new daily to every enabled channel at 00:05
 Eastern and the guild summary at 23:55 Eastern. Cron triggers are UTC-only, so
-`wrangler.jsonc` schedules both possible UTC hours and the Worker ignores the
-off-window run. Every 10th cleared endless level also posts a milestone.
+two expressions (`5 4,5 * * *` and `55 3,4 * * *`) cover both DST offsets and
+the Worker posts only when the Eastern clock matches. Every 10th cleared endless level also posts a milestone.
 
 ## 8. Play
 

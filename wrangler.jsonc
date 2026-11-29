@@ -21,10 +21,11 @@
     "enabled": true
   },
   "triggers": {
-    // The daily resets at midnight Eastern. Cron triggers are UTC-only, so each
-    // event is scheduled at both possible UTC hours (EDT/EST) and the Worker
-    // acts only on the run inside the Eastern window.
-    "crons": ["5 4 * * *", "5 5 * * *", "55 3 * * *", "55 4 * * *"]
+    // Eastern midnight is 04:00 or 05:00 UTC depending on DST. Two expressions
+    // cover both offsets for both events: :05 for the daily board and :55 for
+    // the summary. That is four invocations a day and two triggers, which fits
+    // the Workers Free plan's limit of five triggers per account.
+    "crons": ["5 4,5 * * *", "55 3,4 * * *"]
   },
   "d1_databases": [
     {
