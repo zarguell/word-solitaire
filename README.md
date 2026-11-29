@@ -28,9 +28,10 @@ tableau columns.
   At N of N the category clears and the slot frees up. A wrong drop is free: the
   card shakes and snaps back. A grabbed face-up card takes every face-up card
   below it in the column, whatever their categories: the pile moves as one block
-  and costs one move. Cards above it stay. Only a lone card can be played onto a
-  foundation. A minority of mapped words (30%) render a Twemoji icon
-  instead of the word; the label stays as the card's accessible name and
+  and costs one move. Cards above it stay. A run of same-category words plays
+  onto its open foundation as one move and can clear the whole category at once.
+  A category card can also be parked on an empty column. A minority of mapped
+  words (30%) render a Twemoji icon instead of the word; the label stays as the card's accessible name and
   tooltip, and the card plays like a text card.
 - A column that loses its last exposed card flips the next face-down card for
   free.

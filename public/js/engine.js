@@ -98,28 +98,42 @@ export function getRun(level, state, col, index) {
   };
 }
 
+/**
+ * A foundation accepts a lone category card to open, or a contiguous run of
+ * same-category word cards played as one move. The target always equals the
+ * category's word count, so a run can never overflow the pile.
+ */
 export function canDropToFoundation(level, state, cards, slot) {
-  if (cards.length !== 1) return false;
-  const card = meta(level, cards[0].id);
+  if (!cards.length) return false;
+  const first = meta(level, cards[0].id);
   const foundation = state.foundations[slot];
-  if (!foundation) return card.kind === "cat";
-  if (card.kind !== "word") return false;
-  if (card.categoryId !== foundation.categoryId) return false;
-  return foundation.count < categoryTarget(level, foundation.categoryId);
+  if (!foundation) {
+    return cards.length === 1 && first.kind === "cat";
+  }
+  if (first.kind !== "word") return false;
+  if (first.categoryId !== foundation.categoryId) return false;
+  if (cards.some((card) => cardCategory(level, card.id) !== foundation.categoryId)) return false;
+  return foundation.count + cards.length <= categoryTarget(level, foundation.categoryId);
 }
 
 export function canDropToTableau(level, state, cards, toCol) {
   if (!cards.length) return false;
-  if (cards.some((card) => cardKind(level, card.id) !== "word")) return false;
   const target = state.tableau[toCol];
   if (!target) return false;
-  if (!target.length) return true;
-  const last = target[target.length - 1];
-  if (!last.up) return false;
+  const last = cards[cards.length - 1];
   const lastMeta = meta(level, last.id);
-  if (lastMeta.kind !== "word") return false;
+  // A category card may be parked on an empty column so a slot can be reopened
+  // later; it never stacks onto another card.
+  if (cards.some((card) => cardKind(level, card.id) !== "word")) {
+    return cards.length === 1 && lastMeta.kind === "cat" && !target.length;
+  }
+  if (!target.length) return true;
+  const top = target[target.length - 1];
+  if (!top.up) return false;
+  const topMeta = meta(level, top.id);
+  if (topMeta.kind !== "word") return false;
   // A stack is placed by its bottom card, the one the player grabbed.
-  return lastMeta.categoryId === cardCategory(level, cards[cards.length - 1].id);
+  return topMeta.categoryId === lastMeta.categoryId;
 }
 
 /**
@@ -169,7 +183,7 @@ export function applyMove(level, state, move) {
       if (!foundation) {
         next.foundations[to.slot] = { categoryId: cardCategory(level, cards[0].id), count: 0 };
       } else {
-        foundation.count += 1;
+        foundation.count += cards.length;
         if (foundation.count >= categoryTarget(level, foundation.categoryId)) {
           event.cleared = foundation.categoryId;
           event.slot = to.slot;
@@ -237,11 +251,9 @@ export function listMoves(level, state) {
       if (!cards[index].up) continue;
       const run = getRun(level, state, col, index);
       if (!run) continue;
-      if (run.cards.length === 1) {
-        for (let slot = 0; slot < state.foundations.length; slot += 1) {
-          if (canDropToFoundation(level, state, run.cards, slot)) {
-            push({ type: "play", from: { zone: "tableau", col, index }, to: { zone: "foundation", slot } });
-          }
+      for (let slot = 0; slot < state.foundations.length; slot += 1) {
+        if (canDropToFoundation(level, state, run.cards, slot)) {
+          push({ type: "play", from: { zone: "tableau", col, index }, to: { zone: "foundation", slot } });
         }
       }
       for (let to = 0; to < state.tableau.length; to += 1) {
@@ -290,18 +302,17 @@ export function autoMoveFor(level, state, source) {
   }
 
   const single = cards.length === 1;
-  if (single) {
-    const card = meta(level, cards[0].id);
+  const lead = meta(level, cards[cards.length - 1].id);
+  if (lead.kind === "word") {
     const slots = state.foundations.map((f, i) => ({ f, i })).filter((s) => s.f);
-    const matching = slots.find((s) => s.f.categoryId === card.categoryId);
+    const matching = slots.find((s) => s.f.categoryId === lead.categoryId);
     if (matching && canDropToFoundation(level, state, cards, matching.i)) {
       return { type: "play", from: source, to: { zone: "foundation", slot: matching.i } };
     }
-    if (card.kind === "cat") {
-      const empty = state.foundations.findIndex((f) => !f);
-      if (empty >= 0) return { type: "play", from: source, to: { zone: "foundation", slot: empty } };
-      return null;
-    }
+  }
+  if (single && lead.kind === "cat") {
+    const empty = state.foundations.findIndex((f) => !f);
+    if (empty >= 0) return { type: "play", from: source, to: { zone: "foundation", slot: empty } };
   }
 
   if (!single && cards.some((c) => cardKind(level, c.id) === "cat")) return null;

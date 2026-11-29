@@ -17,6 +17,21 @@ test("every mapped picture-card word exists and has a vendored icon", () => {
   }
 });
 
+test("no two words render the same picture", () => {
+  const byFile = new Map();
+  for (const [word, file] of Object.entries(ICON_FILES)) {
+    const holders = byFile.get(file) ?? [];
+    holders.push(word);
+    byFile.set(file, holders);
+  }
+  const shared = [...byFile].filter(([, holders]) => holders.length > 1);
+  assert.deepEqual(
+    shared.map(([file, holders]) => `${file}: ${holders.join(", ")}`),
+    [],
+    "shared icons make two words look identical on the board",
+  );
+});
+
 test("word cards use the curated mapping at the configured picture rate", () => {
   const level = buildLevel("endless", 1, {
     s: 123,

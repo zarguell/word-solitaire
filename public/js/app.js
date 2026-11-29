@@ -1005,9 +1005,9 @@ function showHowTo() {
     <p class="center">Clear every category before the moves run out. Words belong to exactly one category.</p>
     <ul class="rules">
       <li><span class="rule-num">1</span><span><b>Open a category.</b> Drag a gold category card into an empty slot at the top. Its counter starts at 0.</span></li>
-      <li><span class="rule-num">2</span><span><b>Collect its words.</b> Drag words that belong to that category onto the category card. It clears at N of N.</span></li>
-      <li><span class="rule-num">3</span><span><b>Build in the tableau.</b> Every face-up card below the one you grab comes with it — the pile moves as one block. Drop a pile on an empty column or onto a card of the same category. Tap a card to auto-move it.</span></li>
-      <li><span class="rule-num">4</span><span><b>Keep drawing.</b> Tap the blue deck to draw. When it runs out, tap it to recycle the waste pile.</span></li>
+      <li><span class="rule-num">2</span><span><b>Collect its words.</b> Drop words of that category onto the pile. A run of same-category cards goes on as <b>one move</b>, so a whole category can clear at once. It clears at N of N.</span></li>
+      <li><span class="rule-num">3</span><span><b>Build in the tableau.</b> Every face-up card below the one you grab comes with it — the pile moves as one block, for one move. Drop a pile on an empty column or onto a card of the same category. Tap a card to auto-move it.</span></li>
+      <li><span class="rule-num">4</span><span><b>Park and draw.</b> A category card can also wait on an empty column. Tap the blue deck to draw; when it runs out, tap it to recycle the waste pile.</span></li>
     </ul>
     <div class="card-note">
       <div class="mini-cat"><span>1/5</span><b>Horror</b></div>

@@ -7,6 +7,8 @@ import {
   cloneState,
   createState,
   getRun,
+  canDropToFoundation,
+  canDropToTableau,
   hintFor,
   listMoves,
   remainingCards,
@@ -124,6 +126,64 @@ test("the whole face-up block moves as one pile, whatever the categories", () =>
     ["w:b:0", "w:a:0", "w:a:1"],
   );
   assert.deepEqual(result.state.tableau[1], []);
+});
+
+test("a same-category run plays to its foundation as one move", () => {
+  const level = miniLevel();
+  const state = createState(level);
+  state.foundations[0] = { categoryId: "a", count: 0 };
+  state.tableau[1] = [
+    { id: "w:a:0", up: true },
+    { id: "w:a:1", up: true },
+  ];
+  const run = getRun(level, state, 1, 0);
+  assert.equal(run.cards.length, 2);
+  assert.equal(canDropToFoundation(level, state, run.cards, 0), true);
+  const result = applyMove(level, state, {
+    type: "play",
+    from: { zone: "tableau", col: 1, index: 0 },
+    to: { zone: "foundation", slot: 0 },
+  });
+  assert.ok(result);
+  // Target is 2, so both cards clear the category in a single move.
+  assert.equal(result.event.cleared, "a");
+  assert.equal(result.state.foundations[0], null);
+  assert.deepEqual(result.state.cleared, ["a"]);
+  assert.equal(result.state.movesUsed, 1);
+  assert.deepEqual(result.state.tableau[1], []);
+});
+
+test("a run that would overflow its foundation is rejected", () => {
+  const level = miniLevel();
+  const state = createState(level);
+  state.foundations[0] = { categoryId: "a", count: 1 };
+  state.tableau[1] = [
+    { id: "w:a:0", up: true },
+    { id: "w:a:1", up: true },
+  ];
+  const run = getRun(level, state, 1, 0);
+  assert.equal(canDropToFoundation(level, state, run.cards, 0), false);
+  // The bottom card alone still fits.
+  const solo = getRun(level, state, 1, 1);
+  assert.equal(canDropToFoundation(level, state, solo.cards, 0), true);
+});
+
+test("a category card can be parked on an empty column", () => {
+  const level = miniLevel();
+  const state = createState(level);
+  state.tableau[2] = [];
+  const cat = [{ id: "c:a", up: true }];
+  assert.equal(canDropToTableau(level, state, cat, 2), true);
+  const result = applyMove(level, state, {
+    type: "play",
+    from: { zone: "tableau", col: 0, index: 0 },
+    to: { zone: "tableau", col: 2 },
+  });
+  assert.ok(result);
+  assert.deepEqual(result.state.tableau[2].map((card) => card.id), ["c:a"]);
+  // But it never stacks onto a card.
+  state.tableau[1] = [{ id: "w:a:0", up: true }];
+  assert.equal(canDropToTableau(level, state, cat, 1), false);
 });
 
 test("a category clears at its target and frees the slot", () => {
