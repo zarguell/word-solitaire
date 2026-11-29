@@ -238,3 +238,17 @@ test("illegal moves never mutate the input state", () => {
   );
   assert.equal(JSON.stringify(state), before);
 });
+
+test("a word auto-moves into a column that was just freed", () => {
+  const level = miniLevel();
+  const state = createState(level);
+  const move = autoMoveFor(level, state, { zone: "tableau", col: 1, index: 1 });
+  assert.deepEqual(move, {
+    type: "play",
+    from: { zone: "tableau", col: 1, index: 1 },
+    to: { zone: "tableau", col: 2 },
+  });
+  const result = applyMove(level, state, move);
+  assert.ok(result);
+  assert.equal(result.state.tableau[2].length, 1);
+});

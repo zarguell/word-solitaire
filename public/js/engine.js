@@ -307,6 +307,16 @@ export function autoMoveFor(level, state, source) {
       return { type: "play", from: source, to: { zone: "tableau", col: to } };
     }
   }
+
+  // A freed column is a legal target for any word run. Prefer an existing
+  // same-category stack, but fall back to the empty column when there is none.
+  for (let to = 0; to < state.tableau.length; to += 1) {
+    if (source.zone === "tableau" && to === source.col) continue;
+    if (state.tableau[to].length) continue;
+    if (canDropToTableau(level, state, cards, to)) {
+      return { type: "play", from: source, to: { zone: "tableau", col: to } };
+    }
+  }
   return null;
 }
 
