@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 
 import { CATEGORIES, CATEGORY_BY_ID } from "../public/js/content.js";
+import { ICON_FILES } from "../public/js/icons.js";
 import { buildLevel, difficultyFor, makeFallback, makeRng } from "../public/js/level.js";
 import { applyMove, createState, listMoves, solve, solveFrom } from "../public/js/engine.js";
 
@@ -354,6 +355,12 @@ console.log(
 const wordCounts = { 4: 0, 5: 0, 6: 0 };
 for (const category of CATEGORIES) wordCounts[category.words.length] += 1;
 console.log(`category sizes: 4 words ${wordCounts[4]}, 5 words ${wordCounts[5]}, 6 words ${wordCounts[6]}`);
+const iconWords = new Set(Object.keys(ICON_FILES));
+const iconCategories = CATEGORIES.filter((category) => category.words.some((word) => iconWords.has(word)));
+console.log(
+  `picture cards: ${iconWords.size}/${new Set(allWords).size} words mapped · ` +
+    `${iconCategories.length}/${CATEGORIES.length} categories have at least one picture card`,
+);
 
 console.log("\nBeyond the manifest (procedural safe fallback)");
 const fallback = makeFallback("endless", 501);

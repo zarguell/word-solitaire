@@ -9,6 +9,7 @@ Production: **https://word-solitaire.sechostlab.com**
 Source: **https://github.com/zarguell/word-solitaire**
 Privacy: **https://word-solitaire.sechostlab.com/privacy/**
 Terms: **https://word-solitaire.sechostlab.com/terms/**
+Credits: **https://word-solitaire.sechostlab.com/credits/**
 Discord setup: **[docs/discord-app.md](docs/discord-app.md)** (manual portal
 steps; the game itself works without them).
 
@@ -24,7 +25,9 @@ tableau columns.
   tableau or waste to an empty foundation slot. That opens the category at 0 of N.
 - **Word cards** are dragged onto the open category whose words they belong to.
   At N of N the category clears and the slot frees up. A wrong drop is free: the
-  card shakes and snaps back.
+  card shakes and snaps back. Some word cards render a Twemoji icon instead of
+  the word; the label stays as the card's accessible name and tooltip, and the
+  card plays exactly like a text word card.
 - Word cards of the same category stack at the bottom of a tableau column and
   move as one drag unit (one move). A column that loses its last exposed card
   flips the next face-down card for free.
@@ -58,13 +61,14 @@ counted in the global daily totals. Only Discord players get channel posts.
 | Game engine | `public/js/engine.js` | Pure reducer: `applyMove` returns a new state, plus an A* solver for precomputation. No DOM. |
 | Level builder | `public/js/level.js` | Seeded PRNG, category selection, dealing, solvable-by-construction fallback. |
 | Content bank | `public/js/content.js` | 60+ categories in 13 themes, 4-6 words each, stable ids. |
+| Picture cards | `public/js/icons.js`, `public/icons/twemoji/` | 4,009 vendored Twemoji SVGs (CC BY 4.0); word -> icon map; 302 of 304 unique words mapped. |
 | UI | `public/js/app.js`, `public/styles.css` | Vanilla ES modules, pointer drag + tap-to-move, local save. |
 | Activity auth | `public/js/discord.js` + `public/vendor/embedded-app-sdk.js` | Discord SDK handshake, code exchange, session token. |
 | Level manifest | `public/data/levels.json` | 1,096 dailies + 500 endless levels, every natural board solver-checked. |
 | Worker | `worker/index.js` | API, interactions, OAuth exchange, bot posts, cron. |
 | Discord helpers | `worker/lib/discord.js`, `worker/lib/verify.js` | REST calls and Ed25519 request verification. |
 | Data | D1 `word-solitaire` | Sessions, players, results, progress, channels, rate limits. |
-| Legal | `public/privacy/`, `public/terms/`, `public/legal.css` | Static, public, no JavaScript. |
+| Legal | `public/privacy/`, `public/terms/`, `public/credits/`, `public/legal.css` | Static, public, no JavaScript. |
 
 The client generates boards itself from the manifest (`seed` + category ids +
 budget), so the Worker never solves a level at request time.
@@ -90,6 +94,7 @@ npm test
 ```
 
 Covers the engine rules, deterministic boards, solver replay, the full manifest,
+the picture-card map (every mapped word exists and its vendored SVG is present),
 the Ed25519 interaction checks, launch responses, setup permissions, and the
 anonymous web result path.
 
@@ -226,7 +231,8 @@ Reads the committed manifest and prints: board shape and face-down ratio, the
 solver baseline and move budget per tier, opening choices, how a simple greedy
 player fares inside the budget, whether the optimal first move has winnable
 alternatives, and content variety (category reuse, consecutive-day overlap,
-duplicate word labels, word lengths). It is read-only and not part of the build.
+duplicate word labels, word lengths, picture-card coverage). It is read-only and
+not part of the build.
 
 The live signal is the daily result itself. Each `daily_results` row stores
 `won`, `moves_used` and `moves_left`, and the Discord daily summary posts the
@@ -264,8 +270,10 @@ tighter than the daily (6 moves of slack vs 9, on a larger 6-category board).
 
 ## Design notes
 
-- Cards are text first: face-up words stay fully readable; spacing compresses
-  only when a column would exceed the board height.
+- Cards are text first unless the word has a picture-card mapping: those cards
+  render a Twemoji icon, keep the word as accessible name/tooltip, and follow the
+  same category logic. Text cards stay fully readable; spacing compresses only
+  when a column would exceed the board height.
 - Category cards are distinguished by a gold border, crown badge and theme tab,
   not by color alone.
 - Motion: deal-in, flips, foundation clears, rejected-drop wiggle, low-move
@@ -279,4 +287,5 @@ tighter than the daily (6 moves of slack vs 9, on a larger 6-category board).
 - A public daily leaderboard page (the D1 rows exist).
 - Server-side replay verification for competitive seasons.
 - A service worker for offline reloads.
-- Image cards for later phases.
+- More picture-card mappings and optional alternate icon sets (the vendored
+  Twemoji corpus is already deployed in full).

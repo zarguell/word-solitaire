@@ -4,6 +4,7 @@
 // procedural fallback is solvable by construction.
 
 import { CATEGORIES, CATEGORY_BY_ID } from "./content.js";
+import { ICON_FILES } from "./icons.js";
 
 export const DAILY_EPOCH = Date.UTC(2026, 0, 1);
 export const DAY_MS = 86400000;
@@ -113,7 +114,7 @@ function makeCards(categories) {
     };
     category.words.forEach((word, index) => {
       const id = `w:${category.id}:${index}`;
-      cards[id] = { id, kind: "word", label: word, categoryId: category.id, theme: category.theme };
+      cards[id] = { id, kind: "word", label: word, categoryId: category.id, theme: category.theme, icon: ICON_FILES[word] || null };
     });
   }
   return cards;

@@ -343,6 +343,19 @@ function renderGame(event = null) {
   els.resultBtn.hidden = game.status === "playing";
 }
 
+function cardInner(card) {
+  let inner = "";
+  if (card.icon) {
+    inner = `<img class="tcard-icon" src="/icons/twemoji/${esc(card.icon)}" alt="" draggable="false" decoding="async"><span class="sr-only">${esc(card.label)}</span>`;
+  } else {
+    inner = esc(card.label);
+  }
+  if (card.kind === "cat") {
+    inner += `<svg class="mini-crown" viewBox="0 0 48 48" aria-hidden="true"><use href="#i-crown"/></svg>`;
+  }
+  return inner;
+}
+
 function renderWaste() {
   const game = S.game;
   const cards = game.waste.slice(-3);
@@ -357,7 +370,9 @@ function renderWaste() {
         const top = index === cards.length - 1;
         const card = meta(S.level, id);
         const cls = top ? "waste-card top" : "waste-card";
-        return `<div class="${cls}" ${top ? 'data-src="waste"' : ""} data-card-id="${esc(id)}">${esc(card.label)}</div>`;
+        const categoryTitle = S.level.categoryMap[card.categoryId]?.title ?? "";
+        const name = categoryTitle && categoryTitle !== card.label ? `${card.label} — ${categoryTitle}` : card.label;
+        return `<div class="${cls}" ${top ? 'data-src="waste" role="button" tabindex="0"' : ""} data-card-id="${esc(id)}" title="${esc(card.label)}" aria-label="${esc(name)}">${cardInner(card)}</div>`;
       })
       .join("");
   }
@@ -453,14 +468,10 @@ function renderTableau(event) {
           if (event && event.flipped === card.id) classes.push("flip");
           const style = `top:${top}px;z-index:${index + 1};`;
           const cursor = card.up && (runStart || isTop) ? ` data-src="tableau:${colIndex}:${index}"` : "";
-          let inner = "";
-          if (card.up) {
-            inner = esc(cardMeta.label);
-            if (cardMeta.kind === "cat") {
-              inner += `<svg class="mini-crown" viewBox="0 0 48 48" aria-hidden="true"><use href="#i-crown"/></svg>`;
-            }
-          }
-          const attrs = card.up ? ` data-card-id="${esc(card.id)}"` : "";
+          const inner = card.up ? cardInner(cardMeta) : "";
+          const categoryTitle = level.categoryMap[cardMeta.categoryId]?.title ?? "";
+          const name = categoryTitle && categoryTitle !== cardMeta.label ? `${cardMeta.label} — ${categoryTitle}` : cardMeta.label;
+          const attrs = card.up ? ` data-card-id="${esc(card.id)}" title="${esc(cardMeta.label)}" aria-label="${esc(name)}"` : "";
           top += index < column.length - 1 ? (card.up ? upGap : downGap) : 0;
           return `<div class="${classes.join(" ")}" draggable="false" style="${style}"${cursor}${attrs}>${inner}</div>`;
         })
@@ -726,7 +737,7 @@ function beginDrag() {
   ghost.innerHTML = drag.cards
     .map((card, index) => {
       const info = meta(S.level, card.id);
-      return `<div class="gcard" style="top:${index * 22}px">${esc(info.label)}</div>`;
+      return `<div class="gcard" style="top:${index * 22}px">${cardInner(info)}</div>`;
     })
     .join("");
   document.body.append(ghost);
