@@ -346,11 +346,13 @@ function buildSafe({ seed, params, categories, maxMoves }) {
       Math.max(0, Math.round((wordIds.length + 1) * params.faceDown)),
       Math.max(0, wordIds.length - 1),
     );
-    const column = [];
+    // Category card on top, words below it. The pile rule moves every word
+    // under the grabbed card as one block, so with the category exposed first
+    // the column can be opened and its words peeled off the bottom one by one.
+    const column = [{ id: `c:${category.id}`, up: true }];
     for (let i = 0; i < wordIds.length; i += 1) {
       column.push({ id: wordIds[i], up: i >= fd });
     }
-    column.push({ id: `c:${category.id}`, up: true });
     tableau.push(column);
   }
 

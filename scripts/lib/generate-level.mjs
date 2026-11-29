@@ -1,4 +1,4 @@
-// Shared level generation for the manifest builder and its workers.
+// Shared level generation for the manifest builder.
 import { CATEGORIES } from "../../public/js/content.js";
 import {
   buildLevel,

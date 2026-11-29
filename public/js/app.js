@@ -1006,7 +1006,7 @@ function showHowTo() {
     <ul class="rules">
       <li><span class="rule-num">1</span><span><b>Open a category.</b> Drag a gold category card into an empty slot at the top. Its counter starts at 0.</span></li>
       <li><span class="rule-num">2</span><span><b>Collect its words.</b> Drag words that belong to that category onto the category card. It clears at N of N.</span></li>
-      <li><span class="rule-num">3</span><span><b>Build in the tableau.</b> Cards that share a category stack together at the bottom of a column. Tap a card to auto-move it.</span></li>
+      <li><span class="rule-num">3</span><span><b>Build in the tableau.</b> Every face-up card below the one you grab comes with it — the pile moves as one block. Drop a pile on an empty column or onto a card of the same category. Tap a card to auto-move it.</span></li>
       <li><span class="rule-num">4</span><span><b>Keep drawing.</b> Tap the blue deck to draw. When it runs out, tap it to recycle the waste pile.</span></li>
     </ul>
     <div class="card-note">

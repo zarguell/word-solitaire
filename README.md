@@ -26,14 +26,14 @@ tableau columns.
   tableau or waste to an empty foundation slot. That opens the category at 0 of N.
 - **Word cards** are dragged onto the open category whose words they belong to.
   At N of N the category clears and the slot frees up. A wrong drop is free: the
-  card shakes and snaps back. A grabbed face-up card takes every card above it
-  in the stack; cards below it stay. Grabbing the top moves one card, the next
-  moves two, and so on. A minority of mapped words (30%) render a Twemoji icon
+  card shakes and snaps back. A grabbed face-up card takes every face-up card
+  below it in the column, whatever their categories: the pile moves as one block
+  and costs one move. Cards above it stay. Only a lone card can be played onto a
+  foundation. A minority of mapped words (30%) render a Twemoji icon
   instead of the word; the label stays as the card's accessible name and
   tooltip, and the card plays like a text card.
-- Word cards of the same category stack at the bottom of a tableau column and
-  move as one drag unit (one move). A column that loses its last exposed card
-  flips the next face-down card for free.
+- A column that loses its last exposed card flips the next face-down card for
+  free.
 - Tapping a card auto-moves it to the best target. Tapping the stock draws; an
   empty stock recycles the waste for one move.
 - Clear every category before the moves run out. Undo and hints have a
@@ -136,6 +136,11 @@ for a runner whose token can edit D1; the Workers Builds deploy stays Worker-onl
    fallback deal is solvable by construction (one category per column, category
    card exposed). Deals promote two category cards to exposed column ends so the
    opening never forces a blind stock draw, then re-solve.
+
+   Results are cached in `scripts/.level-cache.json`, keyed by a hash of
+   `engine.js`, `level.js` and `content.js`. A rebuild only re-solves levels
+   whose deal changed, so after a rule edit the first pass is full and later
+   passes are seconds. Pass `--fresh` to ignore the cache.
 
 2. Database:
 

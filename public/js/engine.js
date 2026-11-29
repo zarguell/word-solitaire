@@ -55,9 +55,11 @@ function cardCategory(level, id) {
 }
 
 /**
- * A run is the grabbed card plus the contiguous same-category face-up cards
- * above it. Cards below the grabbed card stay, so grabbing the top card of a
- * stack moves it alone while grabbing the bottom card takes the whole block.
+ * A run is the grabbed face-up card plus every face-up word card under it.
+ * Category does not split a run: the pile moves as one block. A category card
+ * is a base, not cargo — the run stops above it and the card stays put, which
+ * is also how the safe builder stacks a column. Only a lone card can be played
+ * to a foundation, so the bottom card of a block is the one that can be played.
  */
 export function getRun(level, state, col, index) {
   const cards = state.tableau[col];
@@ -67,31 +69,31 @@ export function getRun(level, state, col, index) {
   if (!first.up) return null;
   const firstMeta = meta(level, first.id);
   if (firstMeta.kind === "cat") {
-    if (index !== cards.length - 1) return null;
+    // A category card can lead a pile: it drags the face-up words under it and
+    // stays movable even when it is not the column's last card.
+    let end = index + 1;
+    while (end < cards.length && cards[end].up) end += 1;
+    const blocked = cards.slice(index + 1, end).some(
+      (card) => meta(level, card.id).kind !== "word",
+    );
+    if (blocked) return null;
     return {
-      cards: [{ id: first.id, up: true }],
+      cards: cards.slice(index, end).map((card) => ({ id: card.id, up: true })),
       startIndex: index,
       categoryId: firstMeta.categoryId,
     };
   }
-  // Anything under the grabbed card stays, so it must be a face-up word; a
-  // category card or a face-down card below means the card is buried.
-  const below = cards.slice(index + 1);
-  if (below.some((card) => !card.up || meta(level, card.id).kind !== "word")) return null;
-
-  let start = index;
+  let end = index;
   while (
-    start > 0 &&
-    cards[start - 1].up &&
-    meta(level, cards[start - 1].id).categoryId === firstMeta.categoryId
+    end < cards.length &&
+    cards[end].up &&
+    meta(level, cards[end].id).kind === "word"
   ) {
-    start -= 1;
+    end += 1;
   }
-  const run = cards.slice(start, index + 1);
-  if (run.some((card) => meta(level, card.id).kind !== "word")) return null;
   return {
-    cards: run.map((card) => ({ id: card.id, up: true })),
-    startIndex: start,
+    cards: cards.slice(index, end).map((card) => ({ id: card.id, up: true })),
+    startIndex: index,
     categoryId: firstMeta.categoryId,
   };
 }

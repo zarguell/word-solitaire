@@ -72,15 +72,16 @@ test("words only go to a matching open category", () => {
     to: { zone: "foundation", slot: 0 },
   }).state;
 
-  // The beta top card is the wrong category for the open alpha pile.
-  const wrong = applyMove(level, state, {
+  // The beta card has the alpha card under it, so it is not a lone card and
+  // cannot be played to a foundation.
+  const covered = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 0 },
     to: { zone: "foundation", slot: 0 },
   });
-  assert.equal(wrong, null);
+  assert.equal(covered, null);
 
-  // The exposed alpha bottom card matches the open alpha pile.
+  // The alpha bottom card is a lone card and matches the open alpha pile.
   const right = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 1 },
@@ -89,13 +90,40 @@ test("words only go to a matching open category", () => {
   assert.ok(right);
   assert.deepEqual(right.state.foundations[0], { categoryId: "a", count: 1 });
 
-  // The beta is now the bottom card but belongs to the wrong category.
+  // The beta is now alone on its column but belongs to the wrong category.
   const stillWrong = applyMove(level, right.state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 0 },
     to: { zone: "foundation", slot: 0 },
   });
   assert.equal(stillWrong, null);
+});
+
+test("the whole face-up block moves as one pile, whatever the categories", () => {
+  const level = miniLevel();
+  const state = createState(level);
+  state.tableau[1] = [
+    { id: "w:b:0", up: true },
+    { id: "w:a:0", up: true },
+    { id: "w:a:1", up: true },
+  ];
+  state.tableau[2] = [];
+  // Grabbing the top card takes the entire face-up block below it.
+  const run = getRun(level, state, 1, 0);
+  assert.deepEqual(run.cards.map((card) => card.id), ["w:b:0", "w:a:0", "w:a:1"]);
+  const move = autoMoveFor(level, state, { zone: "tableau", col: 1, index: 0 });
+  assert.deepEqual(move, {
+    type: "play",
+    from: { zone: "tableau", col: 1, index: 0 },
+    to: { zone: "tableau", col: 2 },
+  });
+  const result = applyMove(level, state, move);
+  assert.ok(result);
+  assert.deepEqual(
+    result.state.tableau[2].map((card) => card.id),
+    ["w:b:0", "w:a:0", "w:a:1"],
+  );
+  assert.deepEqual(result.state.tableau[1], []);
 });
 
 test("a category clears at its target and frees the slot", () => {
@@ -106,14 +134,10 @@ test("a category clears at its target and frees the slot", () => {
     from: { zone: "tableau", col: 0, index: 0 },
     to: { zone: "foundation", slot: 0 },
   }).state;
+  // The alpha bottom card is a lone card; play it straight to the alpha pile.
   state = applyMove(level, state, {
     type: "play",
-    from: { zone: "tableau", col: 1, index: 0 },
-    to: { zone: "tableau", col: 2 },
-  }).state;
-  state = applyMove(level, state, {
-    type: "play",
-    from: { zone: "tableau", col: 1, index: 0 },
+    from: { zone: "tableau", col: 1, index: 1 },
     to: { zone: "foundation", slot: 0 },
   }).state;
 
@@ -155,7 +179,7 @@ test("revealing a face-down card is free", () => {
   assert.equal(result.state.movesLeft, 18);
 });
 
-test("a same-category stack can be cherry-picked one card at a time", () => {
+test("the bottom card of a stack can be played on its own", () => {
   const level = miniLevel();
   level.deal.tableau[1] = [
     { id: "w:a:0", up: true },
@@ -163,11 +187,11 @@ test("a same-category stack can be cherry-picked one card at a time", () => {
   ];
   level.maxMoves = 10;
   const state = createState(level);
-  const run = getRun(level, state, 1, 0);
+  const run = getRun(level, state, 1, 1);
   assert.equal(run.cards.length, 1);
   const result = applyMove(level, state, {
     type: "play",
-    from: { zone: "tableau", col: 1, index: 0 },
+    from: { zone: "tableau", col: 1, index: 1 },
     to: { zone: "tableau", col: 2 },
   });
   assert.ok(result);
@@ -261,7 +285,7 @@ test("a word auto-moves into a column that was just freed", () => {
   assert.equal(result.state.tableau[1].length, 1);
 });
 
-test("one face-up card can be cherry-picked from a stack", () => {
+test("grabbing the top of a stack takes the whole block", () => {
   const level = miniLevel();
   const state = createState(level);
   state.tableau[1] = [
@@ -277,11 +301,11 @@ test("one face-up card can be cherry-picked from a stack", () => {
   });
   const result = applyMove(level, state, move);
   assert.ok(result);
-  assert.deepEqual(result.state.tableau[2].map((card) => card.id), ["w:a:1"]);
-  assert.deepEqual(result.state.tableau[1].map((card) => card.id), ["w:a:0"]);
+  assert.deepEqual(result.state.tableau[2].map((card) => card.id), ["w:a:1", "w:a:0"]);
+  assert.deepEqual(result.state.tableau[1], []);
 });
 
-test("a face-up card above a different category moves alone", () => {
+test("grabbing a covered card takes the cards under it too", () => {
   const level = miniLevel();
   const state = createState(level);
   state.tableau[1] = [
@@ -289,8 +313,37 @@ test("a face-up card above a different category moves alone", () => {
     { id: "w:a:0", up: true },
   ];
   state.tableau[2] = [];
+  // Grabbing the bottom card takes only itself: nothing sits under it.
+  const bottom = getRun(level, state, 1, 1);
+  assert.deepEqual(bottom?.cards.map((card) => card.id), ["w:a:0"]);
+  // Grabbing the card above takes both.
+  const top = getRun(level, state, 1, 0);
+  assert.deepEqual(top?.cards.map((card) => card.id), ["w:b:0", "w:a:0"]);
+  // A face-down card below the block keeps the block movable; the block is
+  // everything face-up from the grabbed card down.
+  const withDown = [
+    { id: "w:a:0", up: false },
+    { id: "w:b:0", up: true },
+    { id: "w:a:0", up: true },
+  ];
+  state.tableau[1] = withDown;
+  const partial = getRun(level, state, 1, 1);
+  assert.deepEqual(partial?.cards.map((card) => card.id), ["w:b:0", "w:a:0"]);
+  assert.equal(getRun(level, state, 1, 0), null);
+});
+
+test("a category card under a pile is its base, not cargo", () => {
+  const level = miniLevel();
+  const state = createState(level);
+  // Sled over Spam, with the category card as the column's base.
+  state.tableau[1] = [
+    { id: "w:b:0", up: true },
+    { id: "w:a:0", up: true },
+    { id: "c:a", up: true },
+  ];
+  state.tableau[2] = [];
   const run = getRun(level, state, 1, 0);
-  assert.deepEqual(run?.cards.map((card) => card.id), ["w:b:0"]);
+  assert.deepEqual(run?.cards.map((card) => card.id), ["w:b:0", "w:a:0"]);
   const move = autoMoveFor(level, state, { zone: "tableau", col: 1, index: 0 });
   assert.deepEqual(move, {
     type: "play",
@@ -299,6 +352,12 @@ test("a face-up card above a different category moves alone", () => {
   });
   const result = applyMove(level, state, move);
   assert.ok(result);
-  assert.deepEqual(result.state.tableau[2].map((card) => card.id), ["w:b:0"]);
-  assert.deepEqual(result.state.tableau[1].map((card) => card.id), ["w:a:0"]);
+  assert.deepEqual(
+    result.state.tableau[2].map((card) => card.id),
+    ["w:b:0", "w:a:0"],
+  );
+  assert.deepEqual(result.state.tableau[1].map((card) => card.id), ["c:a"]);
+  // The word directly on the base still moves on its own.
+  const solo = getRun(level, result.state, 2, 1);
+  assert.deepEqual(solo?.cards.map((card) => card.id), ["w:a:0"]);
 });
