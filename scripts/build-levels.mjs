@@ -2,6 +2,9 @@
 // headless solver; deals that do not solve are discarded and the next attempt
 // is tried. The last resort is the solvable-by-construction safe deal.
 //
+// Levels are generated in parallel worker threads (one batch per CPU), then
+// merged in key order so the output stays deterministic.
+//
 //   node scripts/build-levels.mjs [--days 1096] [--endless 500]
 //
 // Output: public/data/levels.json (committed; the client only needs this file).
@@ -9,17 +12,8 @@
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
-import { CATEGORIES } from "../public/js/content.js";
-import {
-  buildLevel,
-  difficultyFor,
-  hashString,
-  makeRng,
-  dailyNumber,
-  seedFor,
-  selectCategories,
-} from "../public/js/level.js";
-import { applyMove, createState, solve } from "../public/js/engine.js";
+import { availableParallelism } from "node:os";
+import { Worker } from "node:worker_threads";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const outPath = resolve(here, "../public/data/levels.json");
@@ -32,93 +26,68 @@ const flag = (name, fallback) => {
 const DAILY_START = "2026-11-28";
 const DAYS = flag("--days", 1096);
 const ENDLESS = flag("--endless", 500);
-const MAX_ATTEMPTS = 16;
+const WORKERS = Math.max(1, Math.min(availableParallelism(), 8));
 
 function addDays(date, days) {
   const [year, month, day] = date.split("-").map(Number);
   return new Date(Date.UTC(year, month - 1, day) + days * 86400000).toISOString().slice(0, 10);
 }
 
-const known = new Set(CATEGORIES.map((category) => category.id));
-
-function entryFor(seed, categories) {
-  return { s: seed, c: categories.map((category) => category.id) };
+function chunks(keys, parts) {
+  const size = Math.ceil(keys.length / parts);
+  const out = [];
+  for (let i = 0; i < keys.length; i += size) out.push(keys.slice(i, i + size));
+  return out;
 }
 
-function generate(mode, key) {
-  const params = difficultyFor(mode, key);
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const seed = seedFor(mode, key, attempt);
-    const categories = selectCategories(makeRng(seed), params.categories);
-    const entry = entryFor(seed, categories);
-    const level = buildLevel(mode, key, { ...entry, m: 1 });
-    const started = Date.now();
-    const solution = solve(level, { nodeLimit: 9000 });
-    const elapsed = Date.now() - started;
-    if (solution) {
-      let replay = createState({ ...level, maxMoves: 100000 });
-      for (const move of solution.path) {
-        const applied = applyMove(level, replay, move);
-        if (!applied) throw new Error(`solver path rejected at ${mode}:${key}`);
-        replay = applied.state;
-      }
-      if (replay.cleared.length !== level.categories.length) {
-        throw new Error(`solver path did not clear ${mode}:${key}`);
-      }
-      if (solution.path.length !== solution.moves) {
-        throw new Error(`solver path length mismatch at ${mode}:${key}`);
-      }
-      return {
-        entry: { ...entry, m: solution.moves + params.buffer },
-        info: {
-          source: "natural",
-          attempt,
-          baseline: solution.moves,
-          nodes: solution.nodes,
-          ms: elapsed,
-          cards: Object.keys(level.cards).length,
-          categories: categories.length,
-        },
-      };
-    }
-  }
-
-  const seed = hashString(`word-solitaire:fallback:${mode}:${key}`);
-  const categories = selectCategories(makeRng(seed), params.categories);
-  const level = buildLevel(mode, key, { ...entryFor(seed, categories), safe: 1, m: undefined });
-  return {
-    entry: { s: seed, m: level.maxMoves, c: categories.map((category) => category.id), safe: 1 },
-    info: {
-      source: "safe",
-      attempt: MAX_ATTEMPTS,
-      baseline: level.baseline,
-      nodes: 0,
-      ms: 0,
-      cards: Object.keys(level.cards).length,
-      categories: categories.length,
-    },
-  };
+function generateInWorker(mode, keys) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./build-worker.mjs", import.meta.url), {
+      workerData: { mode, keys },
+    });
+    let settled = false;
+    worker.once("message", (message) => {
+      settled = true;
+      resolve(message);
+    });
+    worker.once("error", (error) => {
+      settled = true;
+      reject(error);
+    });
+    worker.once("exit", (code) => {
+      if (!settled && code !== 0) reject(new Error(`build worker exited with ${code}`));
+    });
+  });
 }
 
-function run(label, mode, keys) {
+async function run(label, mode, keys) {
   const entries = {};
   const stats = { natural: 0, safe: 0, attempts: 0, ms: 0, maxMs: 0, baseline: 0 };
-  for (const key of keys) {
-    const { entry, info } = generate(mode, key);
-    entries[String(key)] = entry;
-    stats[info.source] += 1;
-    stats.attempts += info.attempt;
-    stats.ms += info.ms;
-    stats.maxMs = Math.max(stats.maxMs, info.ms);
-    stats.baseline += info.baseline;
-    if (stats[info.source] === 1 || (stats.natural + stats.safe) % 50 === 0) {
-      process.stdout.write(
-        `${label} ${key}: ${info.source}${info.source === "natural" ? ` attempt ${info.attempt}` : ""} ` +
-          `baseline ${info.baseline} maxMoves ${entry.m} (${info.ms}ms, ${info.nodes} nodes)\n`,
-      );
+  const parts = Math.min(WORKERS, keys.length);
+  console.log(`${label}: ${keys.length} levels across ${parts} workers`);
+  const batches = await Promise.all(
+    chunks(keys, parts).map((part) => generateInWorker(mode, part)),
+  );
+  for (const batch of batches) {
+    for (const { key, entry, info } of batch) {
+      entries[String(key)] = entry;
+      stats[info.source] += 1;
+      stats.attempts += info.attempt;
+      stats.ms += info.ms;
+      stats.maxMs = Math.max(stats.maxMs, info.ms);
+      stats.baseline += info.baseline;
+      if (stats[info.source] === 1 || (stats.natural + stats.safe) % 100 === 0) {
+        console.log(
+          `${label} ${key}: ${info.source}${info.source === "natural" ? ` attempt ${info.attempt}` : ""} ` +
+            `baseline ${info.baseline} maxMoves ${entry.m} (${info.ms}ms, ${info.nodes} nodes)`,
+        );
+      }
     }
   }
-  return { entries, stats };
+  // Keep the manifest's keys in deterministic order regardless of worker order.
+  const ordered = {};
+  for (const key of keys) ordered[String(key)] = entries[String(key)];
+  return { entries: ordered, stats };
 }
 
 const dailyDates = [];
@@ -126,8 +95,8 @@ for (let i = 0; i < DAYS; i += 1) dailyDates.push(addDays(DAILY_START, i));
 const endlessKeys = Array.from({ length: ENDLESS }, (_, i) => i + 1);
 
 console.log(`Generating ${dailyDates.length} dailies and ${endlessKeys.length} endless levels...`);
-const daily = run("daily", "daily", dailyDates);
-const endless = run("endless", "endless", endlessKeys);
+const daily = await run("daily", "daily", dailyDates);
+const endless = await run("endless", "endless", endlessKeys);
 
 const manifest = {
   version: 1,

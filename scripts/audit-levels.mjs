@@ -358,7 +358,7 @@ console.log(`category sizes: 4 words ${wordCounts[4]}, 5 words ${wordCounts[5]},
 const iconWords = new Set(Object.keys(ICON_FILES));
 const iconCategories = CATEGORIES.filter((category) => category.words.some((word) => iconWords.has(word)));
 console.log(
-  `picture cards: ${iconWords.size}/${new Set(allWords).size} words mapped · ` +
+  `picture cards: ${iconWords.size}/${allWords.length} words mapped · ` +
     `${PICTURE_RATE_PERCENT}% picture rate · ` +
     `${iconCategories.length}/${CATEGORIES.length} categories have at least one mapped word`,
 );

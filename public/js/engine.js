@@ -54,12 +54,10 @@ function cardCategory(level, id) {
   return meta(level, id).categoryId;
 }
 
-/** The trailing face-up same-category segment of a column, if any. */
 /**
- * Cards that would travel together when the player drags from (col, index).
- * A run is the maximal contiguous same-category face-up block starting at the
- * grabbed card. A face-up card above a different category is a run of one, so
- * it stays movable on its own; it must not drag unrelated cards below it.
+ * A run is the grabbed card plus the contiguous same-category face-up cards
+ * above it. Cards below the grabbed card stay, so grabbing the top card of a
+ * stack moves it alone while grabbing the bottom card takes the whole block.
  */
 export function getRun(level, state, col, index) {
   const cards = state.tableau[col];
@@ -76,16 +74,24 @@ export function getRun(level, state, col, index) {
       categoryId: firstMeta.categoryId,
     };
   }
-  // Cherry-picking is allowed: the grabbed face-up card travels alone, and
-  // whatever sits below it stays on the column. It must still be exposed, so a
-  // card over a category card (the safe-deal shape) or a face-down card cannot
-  // be lifted.
+  // Anything under the grabbed card stays, so it must be a face-up word; a
+  // category card or a face-down card below means the card is buried.
   const below = cards.slice(index + 1);
   if (below.some((card) => !card.up || meta(level, card.id).kind !== "word")) return null;
 
+  let start = index;
+  while (
+    start > 0 &&
+    cards[start - 1].up &&
+    meta(level, cards[start - 1].id).categoryId === firstMeta.categoryId
+  ) {
+    start -= 1;
+  }
+  const run = cards.slice(start, index + 1);
+  if (run.some((card) => meta(level, card.id).kind !== "word")) return null;
   return {
-    cards: [{ id: first.id, up: true }],
-    startIndex: index,
+    cards: run.map((card) => ({ id: card.id, up: true })),
+    startIndex: start,
     categoryId: firstMeta.categoryId,
   };
 }
@@ -103,15 +109,15 @@ export function canDropToFoundation(level, state, cards, slot) {
 export function canDropToTableau(level, state, cards, toCol) {
   if (!cards.length) return false;
   if (cards.some((card) => cardKind(level, card.id) !== "word")) return false;
-  const categoryId = cardCategory(level, cards[0].id);
-  if (cards.some((card) => cardCategory(level, card.id) !== categoryId)) return false;
   const target = state.tableau[toCol];
   if (!target) return false;
   if (!target.length) return true;
   const last = target[target.length - 1];
   if (!last.up) return false;
   const lastMeta = meta(level, last.id);
-  return lastMeta.kind === "word" && lastMeta.categoryId === categoryId;
+  if (lastMeta.kind !== "word") return false;
+  // A stack is placed by its bottom card, the one the player grabbed.
+  return lastMeta.categoryId === cardCategory(level, cards[cards.length - 1].id);
 }
 
 /**
@@ -150,7 +156,7 @@ export function applyMove(level, state, move) {
       if (!run) return null;
       cards = run.cards;
       sourceCol = from.col;
-      next.tableau[sourceCol].splice(from.index, cards.length);
+      next.tableau[sourceCol].splice(run.startIndex, cards.length);
     } else {
       return null;
     }
@@ -225,16 +231,17 @@ export function listMoves(level, state) {
     const cards = state.tableau[col];
     if (!cards.length) continue;
 
-    for (let slot = 0; slot < state.foundations.length; slot += 1) {
-      if (canDropToFoundation(level, state, [{ id: cards[cards.length - 1].id, up: true }], slot)) {
-        push({ type: "play", from: { zone: "tableau", col, index: cards.length - 1 }, to: { zone: "foundation", slot } });
-      }
-    }
-
     for (let index = 0; index < cards.length; index += 1) {
       if (!cards[index].up) continue;
       const run = getRun(level, state, col, index);
       if (!run) continue;
+      if (run.cards.length === 1) {
+        for (let slot = 0; slot < state.foundations.length; slot += 1) {
+          if (canDropToFoundation(level, state, run.cards, slot)) {
+            push({ type: "play", from: { zone: "tableau", col, index }, to: { zone: "foundation", slot } });
+          }
+        }
+      }
       for (let to = 0; to < state.tableau.length; to += 1) {
         if (to === col) continue;
         if (!state.tableau[to].length && to !== firstEmpty) continue;

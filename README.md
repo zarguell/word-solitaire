@@ -26,10 +26,11 @@ tableau columns.
   tableau or waste to an empty foundation slot. That opens the category at 0 of N.
 - **Word cards** are dragged onto the open category whose words they belong to.
   At N of N the category clears and the slot frees up. A wrong drop is free: the
-  card shakes and snaps back. Any exposed face-up card can be picked up alone,
-  even from the middle of a stack; the cards under it stay put. A minority of
-  mapped words (30%) render a Twemoji icon instead of the word; the label stays
-  as the card's accessible name and tooltip, and the card plays like a text card.
+  card shakes and snaps back. A grabbed face-up card takes every card above it
+  in the stack; cards below it stay. Grabbing the top moves one card, the next
+  moves two, and so on. A minority of mapped words (30%) render a Twemoji icon
+  instead of the word; the label stays as the card's accessible name and
+  tooltip, and the card plays like a text card.
 - Word cards of the same category stack at the bottom of a tableau column and
   move as one drag unit (one move). A column that loses its last exposed card
   flips the next face-down card for free.
@@ -64,7 +65,7 @@ counted in the global daily totals. Only Discord players get channel posts.
 | Game engine | `public/js/engine.js` | Pure reducer: `applyMove` returns a new state, plus an A* solver for precomputation. No DOM. |
 | Level builder | `public/js/level.js` | Seeded PRNG, category selection, dealing, solvable-by-construction fallback. |
 | Content bank | `public/js/content.js` | 60+ categories in 13 themes, 4-6 words each, stable ids. |
-| Picture cards | `public/js/icons.js`, `public/icons/twemoji/`, `public/icon-qc/` | 4,009 vendored Twemoji SVGs (CC BY 4.0); 302 of 304 words mapped, but only 30% of mapped cards render the icon. `/icon-qc/` lists every mapping, same-category duplicate icons and coverage. |
+| Picture cards | `public/js/icons.js`, `public/icons/twemoji/`, `public/icon-qc/` | 4,009 vendored Twemoji SVGs (CC BY 4.0); 288 of 307 words mapped (19 duplicates/ambiguous words stay text), but only 30% of mapped cards render the icon. `/icon-qc/` lists every mapping, same-category duplicate icons and coverage. |
 | UI | `public/js/app.js`, `public/styles.css` | Vanilla ES modules, pointer drag + tap-to-move, local save. |
 | Activity auth | `public/js/discord.js` + `public/vendor/embedded-app-sdk.js` | Discord SDK handshake, code exchange, session token. |
 | Level manifest | `public/data/levels.json` | 1,096 dailies + 500 endless levels, every natural board solver-checked. |

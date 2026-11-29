@@ -66,13 +66,13 @@ test("opening a category card fills an empty foundation and costs one move", () 
 test("words only go to a matching open category", () => {
   const level = miniLevel();
   let state = createState(level);
-  const opened = applyMove(level, state, {
+  state = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 0, index: 0 },
     to: { zone: "foundation", slot: 0 },
-  });
-  state = opened.state;
+  }).state;
 
+  // The beta top card is the wrong category for the open alpha pile.
   const wrong = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 0 },
@@ -80,6 +80,7 @@ test("words only go to a matching open category", () => {
   });
   assert.equal(wrong, null);
 
+  // The exposed alpha bottom card matches the open alpha pile.
   const right = applyMove(level, state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 1 },
@@ -88,12 +89,13 @@ test("words only go to a matching open category", () => {
   assert.ok(right);
   assert.deepEqual(right.state.foundations[0], { categoryId: "a", count: 1 });
 
-  const finish = applyMove(level, right.state, {
+  // The beta is now the bottom card but belongs to the wrong category.
+  const stillWrong = applyMove(level, right.state, {
     type: "play",
     from: { zone: "tableau", col: 1, index: 0 },
     to: { zone: "foundation", slot: 0 },
   });
-  assert.equal(finish, null, "cross-category card still cannot go on the alpha pile");
+  assert.equal(stillWrong, null);
 });
 
 test("a category clears at its target and frees the slot", () => {
@@ -106,7 +108,12 @@ test("a category clears at its target and frees the slot", () => {
   }).state;
   state = applyMove(level, state, {
     type: "play",
-    from: { zone: "tableau", col: 1, index: 1 },
+    from: { zone: "tableau", col: 1, index: 0 },
+    to: { zone: "tableau", col: 2 },
+  }).state;
+  state = applyMove(level, state, {
+    type: "play",
+    from: { zone: "tableau", col: 1, index: 0 },
     to: { zone: "foundation", slot: 0 },
   }).state;
 
@@ -251,6 +258,7 @@ test("a word auto-moves into a column that was just freed", () => {
   const result = applyMove(level, state, move);
   assert.ok(result);
   assert.equal(result.state.tableau[2].length, 1);
+  assert.equal(result.state.tableau[1].length, 1);
 });
 
 test("one face-up card can be cherry-picked from a stack", () => {
