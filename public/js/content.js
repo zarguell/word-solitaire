@@ -91,6 +91,76 @@ export const CATEGORIES = [
   { id: "internet-social", title: "Social", theme: "Internet", words: ["Hashtag", "Follower", "Meme", "Viral", "Feed"] },
   { id: "internet-hardware", title: "Hardware", theme: "Internet", words: ["Keyboard", "Mouse", "Monitor", "Router", "Cable"] },
   { id: "internet-email", title: "Email", theme: "Internet", words: ["Inbox", "Reply", "Spam", "Subject", "Draft"] },
+
+  // Nature
+  { id: "nature-flowers", title: "Flowers", theme: "Nature", words: ["Rose", "Tulip", "Daisy", "Orchid", "Lily"] },
+  { id: "nature-trees", title: "Trees", theme: "Nature", words: ["Oak", "Pine", "Maple", "Willow", "Birch"] },
+  { id: "nature-mountains", title: "Mountains", theme: "Nature", words: ["Peak", "Summit", "Ridge", "Cliff", "Valley"] },
+  { id: "nature-rivers", title: "Rivers", theme: "Nature", words: ["Stream", "Rapids", "Delta", "Current", "Brook"] },
+  { id: "nature-desert", title: "Desert", theme: "Nature", words: ["Dune", "Cactus", "Oasis", "Sandstorm", "Camel"] },
+
+  // Animals
+  { id: "animals-safari", title: "Safari", theme: "Animals", words: ["Lion", "Zebra", "Giraffe", "Elephant", "Rhino"] },
+  { id: "animals-farm", title: "Farm", theme: "Animals", words: ["Cow", "Pig", "Chicken", "Sheep", "Goat"] },
+  { id: "animals-insects", title: "Insects", theme: "Animals", words: ["Beetle", "Ant", "Moth", "Cricket", "Wasp"] },
+  { id: "animals-arctic", title: "Arctic", theme: "Animals", words: ["Walrus", "Seal", "Penguin", "Narwhal", "Muskox"] },
+  { id: "animals-forest", title: "Forest", theme: "Animals", words: ["Deer", "Fox", "Owl", "Badger", "Squirrel"] },
+
+  // Games
+  { id: "games-board", title: "Board Games", theme: "Games", words: ["Chess", "Checkers", "Scrabble", "Monopoly", "Backgammon"] },
+  { id: "games-cards", title: "Card Games", theme: "Games", words: ["Poker", "Bridge", "Rummy", "Hearts", "Snap"] },
+  { id: "games-arcade", title: "Arcade", theme: "Games", words: ["Joystick", "Token", "Highscore", "Coin", "Cabinet"] },
+  { id: "games-puzzles", title: "Puzzles", theme: "Games", words: ["Jigsaw", "Sudoku", "Riddle", "Maze", "Crossword"] },
+  { id: "games-toys", title: "Toys", theme: "Games", words: ["Doll", "Kite", "Marbles", "Top", "Yo-yo"] },
+
+  // Clothes
+  { id: "clothes-tops", title: "Tops", theme: "Clothes", words: ["Shirt", "Sweater", "Jacket", "Vest", "Blouse"] },
+  { id: "clothes-footwear", title: "Footwear", theme: "Clothes", words: ["Boot", "Sneaker", "Sandal", "Slipper", "Heel"] },
+  { id: "clothes-hats", title: "Hats", theme: "Clothes", words: ["Cap", "Beanie", "Fedora", "Helmet", "Beret"] },
+  { id: "clothes-fabric", title: "Fabric", theme: "Clothes", words: ["Cotton", "Silk", "Wool", "Linen", "Denim"] },
+
+  // Buildings
+  { id: "buildings-city", title: "City", theme: "Buildings", words: ["Tower", "Plaza", "Avenue", "Skyscraper", "Fountain"] },
+  { id: "buildings-home", title: "Home", theme: "Buildings", words: ["Roof", "Porch", "Chimney", "Fence", "Attic"] },
+  { id: "buildings-ancient", title: "Ancient", theme: "Buildings", words: ["Pyramid", "Temple", "Colosseum", "Ruins", "Obelisk"] },
+  { id: "buildings-stations", title: "Stations", theme: "Buildings", words: ["Platform", "Terminal", "Gate", "Tunnel", "Depot"] },
+
+  // Body
+  { id: "body-face", title: "Face", theme: "Body", words: ["Nose", "Eyelash", "Nostril", "Chin", "Brow"] },
+  { id: "body-hands", title: "Hands", theme: "Body", words: ["Thumb", "Knuckle", "Palm", "Wrist", "Fingernail"] },
+  { id: "body-organs", title: "Organs", theme: "Body", words: ["Heart", "Liver", "Lung", "Kidney", "Brain"] },
+  { id: "body-bones", title: "Bones", theme: "Body", words: ["Skull", "Rib", "Spine", "Femur", "Jaw"] },
+
+  // Cosmos
+  { id: "cosmos-planets", title: "Planets", theme: "Cosmos", words: ["Mars", "Venus", "Jupiter", "Saturn", "Neptune"] },
+  { id: "cosmos-moon", title: "Moon", theme: "Cosmos", words: ["Crater", "Eclipse", "Tide", "Lunar", "Phase"] },
+  { id: "cosmos-stars", title: "Stars", theme: "Cosmos", words: ["Nova", "Pulsar", "Galaxy", "Quasar", "Constellation"] },
+  { id: "cosmos-explore", title: "Exploration", theme: "Cosmos", words: ["Probe", "Rover", "Lander", "Astronaut", "Suit"] },
+
+  // Transport
+  { id: "transport-trains", title: "Trains", theme: "Transport", words: ["Locomotive", "Caboose", "Rail", "Sleeper", "Conductor"] },
+  { id: "transport-planes", title: "Planes", theme: "Transport", words: ["Cockpit", "Wing", "Jetway", "Fuselage", "Propeller"] },
+  { id: "transport-trucks", title: "Trucks", theme: "Transport", words: ["Flatbed", "Trailer", "Cargo", "Diesel", "Hauler"] },
+  { id: "transport-bikes", title: "Bikes", theme: "Transport", words: ["Pedal", "Chain", "Spoke", "Saddle", "Bell"] },
+
+  // Food (fills out an existing theme)
+  { id: "food-cheese", title: "Cheese", theme: "Food", words: ["Cheddar", "Brie", "Gouda", "Feta", "Swiss"] },
+  { id: "food-bread", title: "Bread", theme: "Food", words: ["Baguette", "Sourdough", "Bagel", "Croissant", "Pita"] },
+  { id: "food-cocktails", title: "Cocktails", theme: "Food", words: ["Mojito", "Margarita", "Martini", "Cosmopolitan", "Negroni"] },
+  { id: "food-seafood", title: "Seafood", theme: "Food", words: ["Lobster", "Shrimp", "Oyster", "Crab", "Scallop"] },
+
+  // Science (fills out an existing theme)
+  { id: "science-elements", title: "Elements", theme: "Science", words: ["Oxygen", "Carbon", "Helium", "Sodium", "Iron"] },
+  { id: "science-rocks", title: "Rocks", theme: "Science", words: ["Granite", "Basalt", "Marble", "Quartz", "Slate"] },
+
+  // Music, Cinema, Sports, Weather, House additions
+  { id: "music-opera", title: "Opera", theme: "Music", words: ["Aria", "Tenor", "Chorus", "Overture", "Libretto"] },
+  { id: "cinema-genres", title: "Genres", theme: "Cinema", words: ["Western", "Musical", "Thriller", "Documentary", "Noir"] },
+  { id: "sports-golf", title: "Golf", theme: "Sports", words: ["Birdie", "Bogey", "Caddie", "Putter", "Fairway"] },
+  { id: "sports-hockey", title: "Hockey", theme: "Sports", words: ["Puck", "Stick", "Rink", "Goalie", "Slap"] },
+  { id: "weather-fog", title: "Fog", theme: "Weather", words: ["Mist", "Haze", "Vapor", "Dew", "Overcast"] },
+  { id: "house-bedroom", title: "Bedroom", theme: "House", words: ["Pillow", "Blanket", "Mattress", "Lamp", "Alarm"] },
+
 ];
 
 export const CATEGORY_BY_ID = Object.freeze(
