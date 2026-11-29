@@ -97,22 +97,22 @@ anonymous web result path.
 
 Pushes to `main` deploy through the **Cloudflare Workers Builds** integration
 for this repository. The build command runs the tests, then the deploy command
-applies D1 migrations and runs `wrangler deploy`. No GitHub API token or
-repository secret is involved: Cloudflare's Git connection authenticates the
-deploy, and the Discord Worker secrets stay in Cloudflare.
+runs `wrangler deploy`. No GitHub API token or repository secret is involved:
+Cloudflare's Git connection authenticates the deploy, and the Discord Worker
+secrets stay in Cloudflare. D1 migrations are applied separately (step 2) when
+the schema changes; the build never touches the database.
 
 One-time connection in the Cloudflare dashboard:
 
 1. Workers & Pages → **word-solitaire** → **Settings** → **Builds**.
 2. Connect `zarguell/word-solitaire`; production branch `main`.
 3. Root directory `/`; build command `npm ci && npm test`; deploy command
-   `npm run deploy:ci`.
+   `npm run deploy`.
 4. Save. Every push to `main` builds, tests and deploys.
 
-`npm run deploy:ci` runs
-`CI=true wrangler d1 migrations apply word-solitaire --remote && wrangler deploy`.
-If the integration token cannot edit D1, run the migration manually (below) and
-set the deploy command to `npx wrangler deploy`.
+`npm run deploy:ci` is an optional all-in-one
+(`CI=true wrangler d1 migrations apply word-solitaire --remote && wrangler deploy`)
+for a runner whose token can edit D1; the Workers Builds deploy stays Worker-only.
 
 ### Manual deploy (fallback)
 
