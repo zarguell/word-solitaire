@@ -9,6 +9,7 @@ import {
   difficultyFor,
   makeFallback,
   selectCategories,
+  CATEGORY_REPEAT_WINDOW,
   makeRng,
   seedFor,
 } from "../public/js/level.js";
@@ -45,14 +46,32 @@ test("a board is byte-identical for the same entry", () => {
   assert.equal(a.fingerprint, b.fingerprint);
 });
 
-test("the client deal matches the seed the builder used", () => {
-  const entry = manifest.endless["2"];
-  const seed = entry.s;
-  const categories = selectCategories(makeRng(seed), difficultyFor("endless", 2).categories).map((category) => category.id);
-  assert.deepEqual(entry.c, categories);
-  const level = buildLevel("endless", 2, entry);
-  assert.equal(level.maxMoves, entry.m);
-  assert.equal(level.categories.length, entry.c.length);
+test("manifest entries carry the categories the builder settled on", () => {
+  // Selection now depends on the previous levels (CATEGORY_REPEAT_WINDOW), so
+  // the client cannot re-derive it from the seed alone — it reads the entry.
+  for (const key of ["1", "2", "3"]) {
+    const entry = manifest.endless[key];
+    const level = buildLevel("endless", key, entry);
+    assert.deepEqual(level.categories.map((category) => category.id), entry.c);
+    assert.equal(level.maxMoves, entry.m);
+    assert.equal(level.categories.length, difficultyFor("endless", key).categories);
+  }
+});
+
+test("no category repeats inside the repeat window", () => {
+  const lastSeen = new Map();
+  for (let key = 1; key <= 500; key += 1) {
+    for (const id of manifest.endless[String(key)].c) {
+      const previous = lastSeen.get(id);
+      if (previous !== undefined) {
+        assert.ok(
+          key - previous >= CATEGORY_REPEAT_WINDOW,
+          `${id} repeated after ${key - previous} levels at level ${key}`,
+        );
+      }
+      lastSeen.set(id, key);
+    }
+  }
 });
 
 test("manifest levels are solvable and the recorded baseline fits the budget", () => {

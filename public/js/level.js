@@ -86,19 +86,41 @@ export function seedFor(mode, key, attempt = 0) {
 }
 
 /**
+ * How many levels a category is kept off the board after it appears. With 6
+ * categories per board that needs 6*20 = 120 distinct categories available;
+ * the pool currently has more, so the window is normally satisfiable. When it
+ * is not, the least recently seen categories come back first instead of
+ * breaking.
+ */
+export const CATEGORY_REPEAT_WINDOW = 20;
+
+/**
  * Pick `count` categories for one board.
  *
- * Shuffles the flat category pool (not the themes) and takes the first
- * `count`, skipping a category whose theme is already on the board. Sampling
- * categories directly means every category has the same chance regardless of
- * how many siblings share its theme.
- *
- * The previous version walked themes round by round, which gave a category in
- * a four-category theme 44% more airtime than one in a six-category theme —
- * exactly the small themes that felt like they kept coming back.
+ * `recent` is the categories used by the previous CATEGORY_REPEAT_WINDOW
+ * levels, oldest first; those are avoided. Shuffling the flat category pool
+ * (not the themes) gives every category the same chance regardless of how many
+ * siblings share its theme — the earlier round-robin over themes gave a
+ * category in a four-category theme 44% more airtime than one in a
+ * six-category theme.
  */
-export function selectCategories(rng, count) {
-  const order = shuffle(CATEGORIES, rng);
+export function selectCategories(rng, count, recent = []) {
+  const seenAt = new Map();
+  recent.forEach((id, index) => {
+    if (!seenAt.has(id)) seenAt.set(id, index);
+  });
+
+  const fresh = shuffle(
+    CATEGORIES.filter((category) => !seenAt.has(category.id)),
+    rng,
+  );
+  // Blocked categories return oldest-first, so a repeat is as late as possible.
+  const stale = shuffle(
+    CATEGORIES.filter((category) => seenAt.has(category.id)),
+    rng,
+  ).sort((a, b) => seenAt.get(a.id) - seenAt.get(b.id));
+  const order = [...fresh, ...stale];
+
   const picked = [];
   const themes = new Set();
 
@@ -109,7 +131,7 @@ export function selectCategories(rng, count) {
     themes.add(category.theme);
     picked.push(category);
   }
-  // More categories than themes: fill from the rest in the same shuffled order.
+  // More categories than themes: fill from the rest in the same order.
   if (picked.length < count) {
     const chosen = new Set(picked.map((category) => category.id));
     for (const category of order) {

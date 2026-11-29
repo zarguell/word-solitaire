@@ -16,6 +16,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { generate } from "./lib/generate-level.mjs";
+import { CATEGORY_REPEAT_WINDOW } from "../public/js/level.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const outPath = resolve(here, "../public/data/levels.json");
@@ -46,15 +47,15 @@ function rulesFingerprint() {
 }
 
 function loadCache(rules) {
-  if (FRESH) return { version: 1, rules, levels: {} };
+  if (FRESH) return { version: 2, rules, levels: {} };
   try {
     const parsed = JSON.parse(readFileSync(cachePath, "utf8"));
-    if (parsed.rules === rules && parsed.version === 1) return parsed;
+    if (parsed.rules === rules && parsed.version === 2) return parsed;
     console.log("Cache rules changed; re-solving every level.");
   } catch {
     console.log("No usable level cache; solving every level.");
   }
-  return { version: 1, rules, levels: {} };
+  return { version: 2, rules, levels: {} };
 }
 
 function saveCache(cache) {
@@ -84,6 +85,8 @@ function run(label, mode, keys) {
     baseline: 0,
   };
   let solved = 0;
+  // Rolling history so a category stays off the board for the repeat window.
+  const history = [];
 
   for (const key of keys) {
     const id = `${mode}:${key}`;
@@ -95,7 +98,7 @@ function run(label, mode, keys) {
       stats[hit.info.source] += 1;
       stats.baseline += hit.info.baseline;
     } else {
-      record = generate(mode, key);
+      record = generate(mode, key, history.slice());
       cache.levels[id] = record;
       solved += 1;
       stats[record.info.source] += 1;
@@ -113,6 +116,8 @@ function run(label, mode, keys) {
       }
     }
     entries[String(key)] = record.entry;
+    history.push(...record.entry.c);
+    while (history.length > CATEGORY_REPEAT_WINDOW * 6) history.shift();
   }
   saveCache(cache);
   return { entries, stats };

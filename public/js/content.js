@@ -161,6 +161,66 @@ export const CATEGORIES = [
   { id: "weather-fog", title: "Fog", theme: "Weather", words: ["Mist", "Haze", "Vapor", "Dew", "Overcast"] },
   { id: "house-bedroom", title: "Bedroom", theme: "House", words: ["Pillow", "Blanket", "Mattress", "Lamp", "Alarm"] },
 
+  // Nature
+  { id: "nature-volcano", title: "Volcano", theme: "Nature", words: ["Magma", "Lava", "Vent", "Eruption", "Ash"] },
+  { id: "nature-caves", title: "Caves", theme: "Nature", words: ["Stalactite", "Cavern", "Echo", "Darkness", "Grotto"] },
+  { id: "nature-islands", title: "Islands", theme: "Nature", words: ["Lagoon", "Cay", "Shore", "Atoll", "Jetty"] },
+
+  // Animals
+  { id: "animals-polar", title: "Polar", theme: "Animals", words: ["Polar Bear", "Krill", "Tundra", "Waddle", "Flipper"] },
+  { id: "animals-jungle", title: "Jungle", theme: "Animals", words: ["Monkey", "Toucan", "Python", "Sloth", "Jaguar"] },
+  { id: "animals-nocturnal", title: "Nocturnal", theme: "Animals", words: ["Bat", "Raccoon", "Opossum", "Lynx", "Cicada"] },
+
+  // Games
+  { id: "games-chess", title: "Chess", theme: "Games", words: ["Pawn", "Rook", "Bishop", "Gambit", "Queen"] },
+  { id: "games-dice", title: "Dice", theme: "Games", words: ["Cube", "Roll", "Pip", "Chance", "Tumbler"] },
+
+  // Clothes
+  { id: "clothes-jewelry", title: "Jewelry", theme: "Clothes", words: ["Necklace", "Bracelet", "Earring", "Brooch", "Ring"] },
+  { id: "clothes-bags", title: "Bags", theme: "Clothes", words: ["Tote", "Purse", "Backpack", "Satchel", "Duffel"] },
+
+  // Buildings
+  { id: "buildings-schools", title: "Schools", theme: "Buildings", words: ["Chalkboard", "Desk", "Locker", "Hallway", "Playground"] },
+  { id: "buildings-hospitals", title: "Hospitals", theme: "Buildings", words: ["Ward", "Nurse", "Stretcher", "Theatre", "Clinic"] },
+
+  // Body
+  { id: "body-senses", title: "Senses", theme: "Body", words: ["Sight", "Hearing", "Touch", "Taste", "Smell"] },
+
+  // Cosmos
+  { id: "cosmos-spacecraft", title: "Spacecraft", theme: "Cosmos", words: ["Capsule", "Thruster", "Payload", "Launchpad", "Gantry"] },
+  { id: "cosmos-asteroids", title: "Asteroids", theme: "Cosmos", words: ["Belt", "Impact", "Bolide", "Debris", "Trajectory"] },
+
+  // Transport
+  { id: "transport-ports", title: "Ports", theme: "Transport", words: ["Crane", "Manifest", "Container", "Wharf", "Freight"] },
+  { id: "transport-roads", title: "Roads", theme: "Transport", words: ["Asphalt", "Lane", "Shoulder", "Roundabout", "Merge"] },
+
+  // Food
+  { id: "food-soups", title: "Soups", theme: "Food", words: ["Broth", "Chowder", "Bisque", "Stock", "Simmer"] },
+  { id: "food-herbs", title: "Herbs", theme: "Food", words: ["Thyme", "Oregano", "Parsley", "Sage", "Mint"] },
+  { id: "food-vietnamese", title: "Vietnamese", theme: "Food", words: ["Pho", "Banh Mi", "Spring Roll", "Lemongrass", "Sriracha"] },
+
+  // Science
+  { id: "science-botany", title: "Botany", theme: "Science", words: ["Petal", "Stem", "Pollen", "Root", "Leaf"] },
+  { id: "science-astronomy", title: "Astronomy", theme: "Science", words: ["Telescope", "Lens", "Stargazer", "Zodiac", "Horizon"] },
+
+  // Music
+  { id: "music-jazz", title: "Jazz", theme: "Music", words: ["Saxophone", "Improvisation", "Trio", "Bebop", "Crooner"] },
+  { id: "music-orchestra", title: "Orchestra", theme: "Music", words: ["Timpani", "Oboe", "Baton", "Section", "Pit"] },
+
+  // Cinema
+  { id: "cinema-sets", title: "Sets", theme: "Cinema", words: ["Backdrop", "Prop", "Costume", "Soundstage", "Crew"] },
+
+  // Sports
+  { id: "sports-swimming", title: "Swimming", theme: "Sports", words: ["Stroke", "Lap", "Snorkel", "Freestyle", "Kick"] },
+  { id: "sports-marathon", title: "Marathon", theme: "Sports", words: ["Mile", "Pace", "Water Stop", "Finish", "Cramp"] },
+
+  // Weather
+  { id: "weather-rainbow", title: "Rainbow", theme: "Weather", words: ["Prism", "Spectrum", "Arc", "Gradient", "Iris"] },
+  { id: "weather-wind", title: "Wind", theme: "Weather", words: ["Gust", "Breeze", "Gale", "Vane", "Whirl"] },
+
+  // House
+  { id: "house-laundry", title: "Laundry", theme: "House", words: ["Basket", "Detergent", "Dryer", "Starch", "Fold"] },
+
 ];
 
 export const CATEGORY_BY_ID = Object.freeze(

@@ -45,6 +45,13 @@ tableau columns.
 **Daily** is one seeded board per UTC day, identical for everyone. **Endless**
 is a deterministic board per level with a difficulty ramp.
 
+A category that appeared in one of the previous **20 levels** is kept off the
+next board, so a climb does not serve the same theme twice in a row. The window
+is `CATEGORY_REPEAT_WINDOW` in `public/js/level.js`; with six categories per
+board it needs 120 distinct categories, and the pool has 139. If it ever has
+fewer than that, the least recently seen categories return first rather than
+the window failing outright.
+
 ## What Discord adds
 
 | Feature | Behaviour |

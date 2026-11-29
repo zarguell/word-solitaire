@@ -18,11 +18,11 @@ function entryFor(seed, categories) {
   return { s: seed, c: categories.map((category) => category.id) };
 }
 
-export function generate(mode, key) {
+export function generate(mode, key, recent = []) {
   const params = difficultyFor(mode, key);
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const seed = seedFor(mode, key, attempt);
-    const categories = selectCategories(makeRng(seed), params.categories);
+    const categories = selectCategories(makeRng(seed), params.categories, recent);
     const entry = entryFor(seed, categories);
     if (!categories.every((category) => known.has(category.id))) {
       throw new Error(`unknown category for ${mode}:${key}`);
@@ -60,7 +60,7 @@ export function generate(mode, key) {
   }
 
   const seed = hashString(`word-solitaire:fallback:${mode}:${key}`);
-  const categories = selectCategories(makeRng(seed), params.categories);
+  const categories = selectCategories(makeRng(seed), params.categories, recent);
   const level = buildLevel(mode, key, { ...entryFor(seed, categories), safe: 1, m: undefined });
   return {
     entry: { s: seed, m: level.maxMoves, c: categories.map((category) => category.id), safe: 1 },
