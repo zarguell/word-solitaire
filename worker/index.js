@@ -56,6 +56,7 @@ const COMMAND_SETUP = "word-solitaire-setup";
 const COMMAND_STATS = "word-solitaire-stats";
 const COMMAND_FORGET = "word-solitaire-forget";
 const PLAY_CUSTOM_ID = "ws:play";
+const ACTIVITY_DISABLED = "1";
 
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -183,7 +184,10 @@ async function limited(db, subject, limit, now) {
       .first();
     return Number(row?.count ?? 0) > limit;
   } catch {
-    return true;
+    // Fail open: the limiter is a quota guard, not an authorization check.
+    // Returning true here turned a transient D1 error into a 429 for every
+    // player for the rest of the minute, dropping daily results outright.
+    return false;
   }
 }
 
@@ -426,6 +430,9 @@ async function postDailySummary(env, channelId, guildId, date) {
           footer: { text: dateLabel(date) },
         },
       ],
+      // The recap is a reminder, so it needs the same launch button as the
+      // challenge post: today's board is one click away from yesterday's score.
+      components: [playButtonComponent()],
       allowed_mentions: { parse: [] },
     });
 
@@ -552,10 +559,24 @@ async function handleDailyResult(env, identity, now, body) {
 
   let stats = null;
   try {
-    stats = await db
-      .prepare("SELECT COUNT(*) AS players, COALESCE(SUM(won), 0) AS wins FROM daily_results WHERE date = ?")
-      .bind(date)
-      .first();
+    // Scope the count to the guild the player is in, matching the summary at
+    // postDailySummary. The old query counted every player on the platform and
+    // showed the total to each player as if it were their server's.
+    stats = identity.guildId
+      ? await db
+          .prepare(
+            "SELECT COUNT(*) AS players, COALESCE(SUM(won), 0) AS wins " +
+              "FROM daily_results WHERE guild_id = ? AND date = ?",
+          )
+          .bind(identity.guildId, date)
+          .first()
+      : await db
+          .prepare(
+            "SELECT COUNT(*) AS players, COALESCE(SUM(won), 0) AS wins " +
+              "FROM daily_results WHERE guild_id IS NULL AND date = ?",
+          )
+          .bind(date)
+          .first();
   } catch {
     stats = null;
   }
@@ -798,8 +819,13 @@ async function handleInteractions(request, env, ctx) {
 
   if (interaction.type === INTERACTION_PING) return json({ type: RESPONSE_PONG });
 
+  // PING above still answers so the endpoint keeps verifying while the game is
+  // switched off; launches get a clear message instead of a broken Activity.
+  const disabled = env.ACTIVITY_DISABLED === ACTIVITY_DISABLED;
+
   if (interaction.type === INTERACTION_MESSAGE_COMPONENT) {
     if (interaction.data?.custom_id !== PLAY_CUSTOM_ID) return badRequest("unknown_component");
+    if (disabled) return ephemeral({ content: "Word Solitaire is temporarily unavailable." });
     await recordLaunch(env, interaction);
     return json({ type: RESPONSE_LAUNCH_ACTIVITY });
   }
@@ -808,6 +834,7 @@ async function handleInteractions(request, env, ctx) {
   const name = interaction.data?.name;
 
   if (name === COMMAND_LAUNCH) {
+    if (disabled) return ephemeral({ content: "Word Solitaire is temporarily unavailable." });
     await recordLaunch(env, interaction);
     return json({ type: RESPONSE_LAUNCH_ACTIVITY });
   }
@@ -998,17 +1025,23 @@ async function handleApi(request, env, ctx) {
       ),
     });
   }
+  // Kill switch: Discord's game surface can be taken out without a redeploy.
+  // PING and static assets keep working so the interactions endpoint verifies
+  // and the site still loads; every gameplay call answers 503.
+  const disabled = env.ACTIVITY_DISABLED === ACTIVITY_DISABLED;
   if (pathname === "/api/interactions") {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     return handleInteractions(request, env, ctx);
   }
   if (pathname === "/api/token") {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    if (disabled) return json({ error: "unavailable" }, 503);
     return handleToken(request, env, Date.now());
   }
 
   if (pathname === "/api/daily/result" || pathname === "/api/progress") {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    if (disabled) return json({ error: "unavailable" }, 503);
     const { tooLarge, body } = await readJson(request);
     if (tooLarge) return json({ error: "payload_too_large" }, 413);
     if (!body) return badRequest();

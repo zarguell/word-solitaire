@@ -152,7 +152,24 @@ while web results stay anonymous but count in the daily totals.
    returns it with the OAuth token. The client calls `sdk.commands.authenticate`
    and then uses only the session token for game API calls.
 5. Game endpoints resolve the bearer token to the Discord user; a bad or expired
-   token is rejected, never silently downgraded to the anonymous id.
+   token is rejected, never silently downgraded to the anonymous id. The client
+   holds the same rule: inside an Activity a write with no session token is
+   refused and queued rather than sent anonymously, and `S.daily.submitted` is
+   only set once the write actually landed. Before that, a slow handshake made
+   the daily land under the anonymous `playerId` hash with no channel post and
+   no retry.
+
+## Turning the game off
+
+Set `ACTIVITY_DISABLED=1` on the Worker to answer 503 for `/api/token` and the
+gameplay endpoints, and to reply "temporarily unavailable" to `/word-solitaire`
+and the Play button. The interactions endpoint keeps verifying (PING still
+answers PONG) and the static site still loads. Remove the variable to re-enable.
+
+```bash
+npx wrangler secret put ACTIVITY_DISABLED   # value: 1
+npx wrangler secret delete ACTIVITY_DISABLED
+```
 
 ## Troubleshooting
 
@@ -164,3 +181,4 @@ while web results stay anonymous but count in the daily totals.
 | Token exchange 403 | The user is not in the guild, the bot cannot see the channel, or the Activity was not launched through a signed interaction |
 | No daily posts | `/word-solitaire-setup` not run, bot missing View/Send permissions, or `DISCORD_BOT_TOKEN` unset |
 | Interactions work but the Activity is blank | URL mapping `/` missing or pointing at the wrong host; check the browser console inside Discord |
+| Game says "temporarily unavailable" | `ACTIVITY_DISABLED=1` is set on the Worker |
