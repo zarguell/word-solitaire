@@ -252,3 +252,22 @@ test("a word auto-moves into a column that was just freed", () => {
   assert.ok(result);
   assert.equal(result.state.tableau[2].length, 1);
 });
+
+test("a whole face-up run moves into a freed column", () => {
+  const level = miniLevel();
+  const state = createState(level);
+  state.tableau[1] = [
+    { id: "w:a:1", up: true },
+    { id: "w:a:0", up: true },
+  ];
+  state.tableau[2] = [];
+  const move = autoMoveFor(level, state, { zone: "tableau", col: 1, index: 0 });
+  assert.deepEqual(move, {
+    type: "play",
+    from: { zone: "tableau", col: 1, index: 0 },
+    to: { zone: "tableau", col: 2 },
+  });
+  const result = applyMove(level, state, move);
+  assert.ok(result);
+  assert.deepEqual(result.state.tableau[2].map((card) => card.id), ["w:a:1", "w:a:0"]);
+});
