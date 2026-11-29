@@ -345,9 +345,9 @@ test("the daily recap carries the launch button", async () => {
     });
   };
   try {
-    // 23:55 EDT on the summary cron (03:55 UTC the next day).
+    // 23:55 EDT on the summary tick (03:55 UTC the next day).
     const scheduledAt = Date.UTC(2026, 5, 11, 3, 55);
-    await worker.scheduled({ scheduledTime: scheduledAt, cron: "55 3 * * *" }, env, {}, {});
+    await worker.scheduled({ scheduledTime: scheduledAt, cron: "55 3,4 * * *" }, env, {}, {});
     assert.equal(messages.length, 1);
     const post = messages[0].body;
     assert.deepEqual(post.components, [
@@ -805,11 +805,11 @@ test("the daily challenge posts at Eastern midnight, not UTC midnight", async ()
   const discord = recordDiscordPosts();
   try {
     // 23:05 EST the night before: the UTC-side cron must not post yet.
-    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 10, 4, 5), cron: "5 4 * * *" }, env, {}, {});
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 10, 4, 5), cron: "5 4,5 * * *" }, env, {}, {});
     assert.equal(discord.messages.length, 0);
 
     // 00:05 EST: this is the Eastern reset.
-    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 10, 5, 5), cron: "5 5 * * *" }, env, {}, {});
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 10, 5, 5), cron: "5 4,5 * * *" }, env, {}, {});
     assert.equal(discord.messages.length, 1);
     const embed = discord.messages[0].body.embeds[0];
     assert.match(embed.title, /Daily #\d+/);
@@ -830,7 +830,7 @@ test("a summary after midnight reports the Eastern day that just ended", async (
   try {
     // 00:55 EDT on Jun 11 (the retry slot) still summarizes Jun 10, the day the
     // players actually played.
-    await worker.scheduled({ scheduledTime: Date.UTC(2026, 5, 11, 4, 55), cron: "55 4 * * *" }, env, {}, {});
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 5, 11, 4, 55), cron: "55 3,4 * * *" }, env, {}, {});
     assert.equal(discord.messages.length, 1);
     assert.equal(discord.messages[0].body.embeds[0].footer.text, "Jun 10, 2026");
     const counted = calls.find((call) => call.kind === "first" && call.sql.includes("COUNT(*) AS players"));
@@ -838,7 +838,7 @@ test("a summary after midnight reports the Eastern day that just ended", async (
 
     // 22:55 EST (03:55 UTC) is too early: that run must do nothing.
     discord.messages.length = 0;
-    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 10, 3, 55), cron: "55 3 * * *" }, env, {}, {});
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 10, 3, 55), cron: "55 3,4 * * *" }, env, {}, {});
     assert.equal(discord.messages.length, 0);
   } finally {
     discord.restore();
@@ -894,4 +894,30 @@ test("today's daily result comes back with the climb", async () => {
   const data = await response.json();
   assert.equal(data.date, today);
   assert.deepEqual(data.daily, { date: today, won: true, movesUsed: 37, movesLeft: 6 });
+});
+
+test("the primary DST slots post from the two targeted crons", async () => {
+  // Summer daily: 04:05 UTC is 00:05 EDT.
+  const dailyCalls = [];
+  const dailyEnv = { DB: cronDb({ calls: dailyCalls }), DISCORD_BOT_TOKEN: "bot-token" };
+  const dailyPosts = recordDiscordPosts();
+  try {
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 6, 5, 4, 5), cron: "5 4,5 * * *" }, dailyEnv, {}, {});
+    assert.equal(dailyPosts.messages.length, 1);
+    assert.match(dailyPosts.messages[0].body.embeds[0].title, /Daily #\d+/);
+  } finally {
+    dailyPosts.restore();
+  }
+
+  // Winter summary: 04:55 UTC is 23:55 EST on Jan 14.
+  const summaryCalls = [];
+  const summaryEnv = { DB: cronDb({ calls: summaryCalls }), DISCORD_BOT_TOKEN: "bot-token" };
+  const summaryPosts = recordDiscordPosts();
+  try {
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 0, 15, 4, 55), cron: "55 3,4 * * *" }, summaryEnv, {}, {});
+    assert.equal(summaryPosts.messages.length, 1);
+    assert.equal(summaryPosts.messages[0].body.embeds[0].footer.text, "Jan 14, 2026");
+  } finally {
+    summaryPosts.restore();
+  }
 });

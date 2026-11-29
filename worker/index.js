@@ -1073,23 +1073,26 @@ async function handleScheduled(controller, env) {
   const scheduled = controller.scheduledTime || Date.now();
   const local = dailyParts(scheduled);
   const cron = String(controller.cron || "");
-  const isSummary = cron.startsWith("55") || (!cron && local.hour >= 12);
 
-  // Cron triggers are UTC-only, while the Eastern reset lands on 04:00 or
-  // 05:00 UTC depending on DST. Each event is therefore scheduled at both
-  // possible UTC hours and only the run inside the Eastern window acts; the
-  // other is a no-op. The later run doubles as a retry if the first failed.
+  // Two cron expressions cover both DST offsets: the daily at :05
+  // (04:05/05:05 UTC) and the summary at :55 (03:55/04:55 UTC). The Eastern
+  // clock decides which run acts, so the off-offset run is a no-op and the
+  // other is a retry. Four invocations a day and two triggers: the Free plan
+  // allows five triggers per account, and four separate UTC crons exceeded it.
+  const isSummary = cron ? local.minute === 55 : local.hour >= 12;
+
   if (cron) {
     if (isSummary) {
-      // 23:55 Eastern, or the 00:55 follow-up after a failed post.
+      // 23:55 Eastern (04:55 UTC in winter), or the 00:55 summer retry for a
+      // summary that failed at 23:55 the evening before.
       if (local.hour !== 23 && local.hour !== 0) return;
-    } else if (local.hour !== 0 && local.hour !== 1) {
-      // 00:05 Eastern (04:05 UTC in summer, 05:05 UTC in winter).
+    } else if (local.minute !== 5 || (local.hour !== 0 && local.hour !== 1)) {
+      // 00:05 Eastern (05:05 UTC in winter), or the 01:05 summer retry.
       return;
     }
   }
 
-  // A summary that runs after midnight (the EDT retry) reports the day that
+  // A summary that runs after midnight (the retry slot) reports the day that
   // just ended; at 23:55 it reports the current Eastern date.
   const date = isSummary && local.hour === 0 ? previousDate(local.date) : local.date;
 
