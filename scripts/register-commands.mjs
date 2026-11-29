@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+// Register the Word Solitaire commands on the Discord application.
+//
+// `/word-solitaire` must be the PRIMARY_ENTRY_POINT (type 4, handler 1); only
+// that command type may answer with LAUNCH_ACTIVITY (type 12). The three admin
+// commands are ordinary CHAT_INPUT commands.
+//
+// Usage:
+//   DISCORD_CLIENT_ID=<app id> DISCORD_BOT_TOKEN=<bot token> \
+//     node scripts/register-commands.mjs
+//
+// The bot token is read from the environment only; never commit it.
+
+const appId = process.env.DISCORD_CLIENT_ID;
+const token = process.env.DISCORD_BOT_TOKEN;
+
+if (!appId || !token) {
+  console.error("Set DISCORD_CLIENT_ID and DISCORD_BOT_TOKEN in the environment before running.");
+  process.exit(1);
+}
+
+const BASE = `https://discord.com/api/v10/applications/${appId}/commands`;
+const HEADERS = { authorization: `Bot ${token}`, "content-type": "application/json" };
+
+async function api(path = "", init = {}) {
+  const response = await fetch(`${BASE}${path}`, { headers: HEADERS, ...init });
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`${init.method ?? "GET"} ${path || "/"} failed: ${response.status} ${body}`);
+  }
+  return response.status === 204 ? null : response.json();
+}
+
+const existing = await api();
+
+// Enabling Activities creates a default entry point command. Rename it rather
+// than adding a second one; Discord allows only one.
+const entryPoint = existing.find((command) => command.type === 4);
+
+const conflicting = existing.find((command) => command.type === 1 && command.name === "word-solitaire");
+if (conflicting) {
+  await api(`/${conflicting.id}`, { method: "DELETE" });
+}
+
+const entryPayload = {
+  name: "word-solitaire",
+  description: "Play Word Solitaire with friends",
+  handler: 1,
+  integration_types: [0, 1],
+  contexts: [0, 1, 2],
+};
+
+if (entryPoint) {
+  await api(`/${entryPoint.id}`, { method: "PATCH", body: JSON.stringify(entryPayload) });
+} else {
+  await api("", {
+    method: "POST",
+    body: JSON.stringify({ ...entryPayload, type: 4, integration_types: [0], contexts: [0] }),
+  });
+}
+
+const base = { type: 1, integration_types: [0], contexts: [0] };
+
+const adminCommands = [
+  {
+    ...base,
+    name: "word-solitaire-setup",
+    description: "Post the daily board and results in this channel",
+    default_member_permissions: "32",
+    options: [
+      {
+        type: 5,
+        name: "enabled",
+        description: "Turn daily posts on or off in this channel",
+        required: false,
+      },
+    ],
+  },
+  {
+    ...base,
+    name: "word-solitaire-stats",
+    description: "Show your Word Solitaire record",
+  },
+  {
+    ...base,
+    name: "word-solitaire-forget",
+    description: "Delete your stored Word Solitaire data",
+  },
+];
+
+for (const command of adminCommands) {
+  const found = existing.find((item) => item.type === 1 && item.name === command.name);
+  if (found) {
+    await api(`/${found.id}`, { method: "PATCH", body: JSON.stringify(command) });
+  } else {
+    await api("", { method: "POST", body: JSON.stringify(command) });
+  }
+}
+
+console.log(
+  "Registered /word-solitaire and: " + adminCommands.map((command) => `/${command.name}`).join(", "),
+);

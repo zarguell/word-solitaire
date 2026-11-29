@@ -1,0 +1,17 @@
+{
+  "name": "Word Solitaire",
+  "short_name": "Word Solitaire",
+  "description": "Sharpen your mind with a daily word-category solitaire.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1e7a46",
+  "theme_color": "#1e7a46",
+  "icons": [
+    {
+      "src": "/assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,374 @@
+// Deterministic level construction. The same seed, difficulty and category
+// list always produce the same board in the browser, in Node (build script)
+// and in tests. Levels that ship in the manifest were solver-verified; the
+// procedural fallback is solvable by construction.
+
+import { CATEGORIES, CATEGORY_BY_ID } from "./content.js";
+
+export const DAILY_EPOCH = Date.UTC(2026, 0, 1);
+export const DAY_MS = 86400000;
+
+export function hashString(text) {
+  let hash = 2166136261 >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export function makeRng(seed) {
+  let a = (seed >>> 0) || 0x9e3779b9;
+  return function next() {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function shuffle(list, rng) {
+  const out = list.slice();
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+export function utcDate(ms = Date.now()) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function dailyNumber(date) {
+  const [year, month, day] = date.split("-").map(Number);
+  return Math.floor((Date.UTC(year, month - 1, day) - DAILY_EPOCH) / DAY_MS) + 1;
+}
+
+export function difficultyFor(mode, key) {
+  if (mode === "daily") {
+    return {
+      categories: 5,
+      columns: 4,
+      foundations: 4,
+      faceDown: 0.46,
+      buffer: 9,
+      hints: 3,
+      undos: 5,
+    };
+  }
+  const n = Math.max(1, Math.floor(Number(key) || 1));
+  return {
+    categories: n <= 15 ? 5 : 6,
+    columns: n >= 16 ? 5 : 4,
+    foundations: 4,
+    faceDown: Math.min(0.58, 0.38 + (n - 1) * 0.005),
+    buffer: Math.max(6, 15 - Math.floor((n - 1) / 5)),
+    hints: 3,
+    undos: 5,
+  };
+}
+
+export function seedFor(mode, key, attempt = 0) {
+  return hashString(`word-solitaire:${mode}:${key}:${attempt}`);
+}
+
+/** Pick categories across different themes first, then fill from any theme. */
+export function selectCategories(rng, count) {
+  const byTheme = new Map();
+  for (const category of CATEGORIES) {
+    if (!byTheme.has(category.theme)) byTheme.set(category.theme, []);
+    byTheme.get(category.theme).push(category);
+  }
+  const themes = shuffle([...byTheme.keys()].sort(), rng);
+  const queues = themes.map((theme) => shuffle(byTheme.get(theme), rng));
+  const picked = [];
+  let round = 0;
+
+  while (picked.length < count) {
+    let added = false;
+    for (const queue of queues) {
+      if (picked.length >= count) break;
+      if (queue[round]) {
+        picked.push(queue[round]);
+        added = true;
+      }
+    }
+    if (!added) break;
+    round += 1;
+  }
+  return picked;
+}
+
+function makeCards(categories) {
+  const cards = {};
+  for (const category of categories) {
+    cards[`c:${category.id}`] = {
+      id: `c:${category.id}`,
+      kind: "cat",
+      label: category.title,
+      categoryId: category.id,
+      theme: category.theme,
+    };
+    category.words.forEach((word, index) => {
+      const id = `w:${category.id}:${index}`;
+      cards[id] = { id, kind: "word", label: word, categoryId: category.id, theme: category.theme };
+    });
+  }
+  return cards;
+}
+
+function columnSizes(tableauTotal, columns) {
+  const sizes = new Array(columns).fill(Math.floor(tableauTotal / columns));
+  let remainder = tableauTotal - sizes.reduce((sum, n) => sum + n, 0);
+  for (let i = 0; i < columns && remainder > 0; i += 1) {
+    sizes[i] += 1;
+    remainder -= 1;
+  }
+  // Stagger neighbouring columns so the tableau does not look like a grid.
+  for (let i = 1; i < columns; i += 2) {
+    if (sizes[i] > 2 && sizes[i - 1] < 10) {
+      sizes[i] -= 1;
+      sizes[i - 1] += 1;
+    }
+  }
+  return sizes;
+}
+
+/**
+ * A board whose first view has no exposed category card forces a blind stock
+ * draw. Promote category cards to the exposed end of columns so the opening
+ * always offers a choice. Deals are re-solved after this, so it can only
+ * reject more candidates, never ship a winnable-looking dead board.
+ */
+function exposeCategoryCards(tableau, cards, wanted) {
+  let exposed = 0;
+  for (const column of tableau) {
+    const last = column[column.length - 1];
+    if (last?.up && cards[last.id].kind === "cat") exposed += 1;
+  }
+  if (exposed >= wanted) return;
+  for (const column of tableau) {
+    if (exposed >= wanted) break;
+    const lastIndex = column.length - 1;
+    const last = column[lastIndex];
+    if (!last.up || cards[last.id].kind === "cat") continue;
+    const catIndex = column.findIndex((card) => card.up && cards[card.id].kind === "cat");
+    if (catIndex < 0) continue;
+    [column[catIndex], column[lastIndex]] = [column[lastIndex], column[catIndex]];
+    exposed += 1;
+  }
+}
+
+function buildNatural({ seed, params, categories, maxMoves }) {
+  const rng = makeRng(seed);
+  const cards = makeCards(categories);
+  const deck = shuffle(Object.keys(cards), rng);
+  const columns = Math.min(params.columns, categories.length);
+  const total = deck.length;
+  const stockTarget = Math.max(5, Math.round(total * 0.22));
+  const tableauTotal = Math.max(columns * 2, total - stockTarget);
+  const sizes = columnSizes(tableauTotal, columns);
+
+  const fdCounts = sizes.map((size) => Math.max(0, Math.min(size - 1, Math.round(size * params.faceDown))));
+  const fdTotal = Math.min(
+    fdCounts.reduce((sum, n) => sum + n, 0),
+    deck.filter((id) => cards[id].kind === "word").length,
+  );
+
+  const wordPool = shuffle(
+    deck.filter((id) => cards[id].kind === "word"),
+    rng,
+  );
+  const fdPool = wordPool.slice(0, fdTotal);
+  const restPool = shuffle(
+    deck.filter((id) => !fdPool.includes(id)),
+    rng,
+  );
+
+  let fdCursor = 0;
+  let restCursor = 0;
+  const tableau = [];
+  for (let i = 0; i < columns; i += 1) {
+    const size = sizes[i];
+    const fd = Math.max(0, Math.min(fdCounts[i], fdTotal - fdCursor, size - 1));
+    const column = [];
+    for (let c = 0; c < fd; c += 1) {
+      column.push({ id: fdPool[fdCursor], up: false });
+      fdCursor += 1;
+    }
+    for (let c = fd; c < size; c += 1) {
+      column.push({ id: restPool[restCursor], up: true });
+      restCursor += 1;
+    }
+    tableau.push(column);
+  }
+
+  exposeCategoryCards(tableau, cards, 2);
+
+  const used = new Set();
+  for (const column of tableau) for (const card of column) used.add(card.id);
+  const stock = shuffle(
+    deck.filter((id) => !used.has(id)),
+    rng,
+  );
+
+  return {
+    level: {
+      seed,
+      maxMoves,
+      foundationSlots: params.foundations,
+      hints: params.hints,
+      undos: params.undos,
+      categories: categories.map((category) => ({
+        id: category.id,
+        title: category.title,
+        theme: category.theme,
+        target: category.words.length,
+      })),
+      categoryMap: Object.fromEntries(
+        categories.map((category) => [
+          category.id,
+          {
+            id: category.id,
+            title: category.title,
+            theme: category.theme,
+            target: category.words.length,
+          },
+        ]),
+      ),
+      cards,
+      deal: { tableau, stock },
+      tableauTotal,
+      stockTotal: stock.length,
+      source: "natural",
+    },
+  };
+}
+
+/**
+ * Solvable-by-construction deal: one column per category, category card at the
+ * exposed end, all of that category's words above it, leftovers in stock with
+ * the category card on top. Every card that is ever exposed belongs to the
+ * category being cleared.
+ */
+function buildSafe({ seed, params, categories, maxMoves }) {
+  const rng = makeRng((seed ^ 0x5bf03635) >>> 0);
+  const cards = makeCards(categories);
+  const columns = Math.min(params.columns, categories.length);
+  const columnCats = categories.slice(0, columns);
+  const stockCats = categories.slice(columns);
+  const tableau = [];
+
+  for (const category of columnCats) {
+    const wordIds = shuffle(
+      category.words.map((_, index) => `w:${category.id}:${index}`),
+      rng,
+    );
+    const fd = Math.min(
+      Math.max(0, Math.round((wordIds.length + 1) * params.faceDown)),
+      Math.max(0, wordIds.length - 1),
+    );
+    const column = [];
+    for (let i = 0; i < wordIds.length; i += 1) {
+      column.push({ id: wordIds[i], up: i >= fd });
+    }
+    column.push({ id: `c:${category.id}`, up: true });
+    tableau.push(column);
+  }
+
+  const stock = [];
+  for (const category of stockCats) {
+    const wordIds = shuffle(
+      category.words.map((_, index) => `w:${category.id}:${index}`),
+      rng,
+    );
+    stock.push(...wordIds);
+    stock.push(`c:${category.id}`);
+  }
+
+  const tableauTotal = tableau.reduce((sum, column) => sum + column.length, 0);
+  const baseline = tableauTotal + stock.length * 2;
+
+  return {
+    level: {
+      seed,
+      maxMoves: maxMoves ?? baseline + params.buffer,
+      foundationSlots: params.foundations,
+      hints: params.hints,
+      undos: params.undos,
+      categories: categories.map((category) => ({
+        id: category.id,
+        title: category.title,
+        theme: category.theme,
+        target: category.words.length,
+      })),
+      categoryMap: Object.fromEntries(
+        categories.map((category) => [
+          category.id,
+          {
+            id: category.id,
+            title: category.title,
+            theme: category.theme,
+            target: category.words.length,
+          },
+        ]),
+      ),
+      cards,
+      deal: { tableau, stock },
+      tableauTotal,
+      stockTotal: stock.length,
+      baseline,
+      source: "safe",
+    },
+  };
+}
+
+function resolveCategories(ids) {
+  if (!Array.isArray(ids) || !ids.length) return null;
+  const categories = ids.map((id) => CATEGORY_BY_ID[id]).filter(Boolean);
+  return categories.length === ids.length ? categories : null;
+}
+
+/**
+ * Materialize a level from a manifest entry ({ s: seed, m: maxMoves, c: ids,
+ * safe?: 1 }). Without an entry, build a safe deterministic level.
+ */
+export function buildLevel(mode, key, entry) {
+  const params = difficultyFor(mode, key);
+  if (entry && entry.s && Array.isArray(entry.c)) {
+    const categories = resolveCategories(entry.c);
+    if (categories) {
+      const built = entry.safe
+        ? buildSafe({ seed: entry.s >>> 0, params, categories, maxMoves: entry.m })
+        : buildNatural({ seed: entry.s >>> 0, params, categories, maxMoves: entry.m });
+      return finalize(built.level, mode, key);
+    }
+  }
+  return makeFallback(mode, key);
+}
+
+export function makeFallback(mode, key) {
+  const params = difficultyFor(mode, key);
+  const seed = hashString(`word-solitaire:fallback:${mode}:${key}`);
+  const categories = selectCategories(makeRng(seed), params.categories);
+  const built = buildSafe({ seed, params, categories });
+  return finalize(built.level, mode, key);
+}
+
+function finalize(level, mode, key) {
+  return {
+    ...level,
+    id: `${mode}:${key}`,
+    mode,
+    key,
+    fingerprint: `${level.seed}:${level.categories.map((category) => category.id).join(",")}`,
+  };
+}
+
+export async function fetchManifest() {
+  const response = await fetch("/data/levels.json", { cache: "no-cache" });
+  if (!response.ok) throw new Error(`manifest_${response.status}`);
+  return response.json();
+}

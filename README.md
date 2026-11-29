@@ -1,0 +1,261 @@
+# Word Solitaire
+
+A daily and endless word-category solitaire for the web and Discord. Ships as a
+Cloudflare Worker with static assets, a D1 database, and a full Discord
+application: an Activity that runs inside Discord, a bot that posts daily
+boards/results/milestones, and `/word-solitaire*` slash commands.
+
+Production: **https://word-solitaire.sechostlab.com**
+Source: **https://github.com/zarguell/word-solitaire**
+Privacy: **https://word-solitaire.sechostlab.com/privacy/**
+Terms: **https://word-solitaire.sechostlab.com/terms/**
+Discord setup: **[docs/discord-app.md](docs/discord-app.md)** (manual portal
+steps; the game itself works without them).
+
+The level manifest is reproducible, and every shipped board is checked by the
+solver in the test suite.
+
+## How the game works
+
+The board has four empty foundation slots, a waste/stock row and four or five
+tableau columns.
+
+- A **category card** (gold border, crown badge, theme tab) is dragged from the
+  tableau or waste to an empty foundation slot. That opens the category at 0 of N.
+- **Word cards** are dragged onto the open category whose words they belong to.
+  At N of N the category clears and the slot frees up. A wrong drop is free: the
+  card shakes and snaps back.
+- Word cards of the same category stack at the bottom of a tableau column and
+  move as one drag unit (one move). A column that loses its last exposed card
+  flips the next face-down card for free.
+- Tapping a card auto-moves it to the best target. Tapping the stock draws; an
+  empty stock recycles the waste for one move.
+- Clear every category before the moves run out. Undo and hints have a
+  per-board budget.
+
+**Daily** is one seeded board per UTC day, identical for everyone. **Endless**
+is a deterministic board per level with a difficulty ramp.
+
+## What Discord adds
+
+| Feature | Behaviour |
+| --- | --- |
+| Activity | `/word-solitaire` or a **Play** button launches the game inside Discord. |
+| Identity | OAuth via the Embedded App SDK; daily results and endless progress are linked to the Discord account. |
+| Daily card | 00:05 UTC: each enabled channel gets the daily embed + Play button. |
+| Daily summary | 23:55 UTC: each enabled channel gets that guild's results (players, solves, top five). |
+| Player record | On a daily finish, the bot posts (or edits) the player's result card in the channel where the Activity was launched. |
+| Milestones | Every 10th cleared endless level posts to the guild's configured channel. |
+| Commands | `/word-solitaire-setup` (Manage Server), `/word-solitaire-stats`, `/word-solitaire-forget`. |
+
+Web players keep playing anonymously (local id, no Discord account) and are
+counted in the global daily totals. Only Discord players get channel posts.
+
+## Stack
+
+| Piece | Where | Notes |
+| --- | --- | --- |
+| Game engine | `public/js/engine.js` | Pure reducer: `applyMove` returns a new state, plus an A* solver for precomputation. No DOM. |
+| Level builder | `public/js/level.js` | Seeded PRNG, category selection, dealing, solvable-by-construction fallback. |
+| Content bank | `public/js/content.js` | 60+ categories in 13 themes, 4-6 words each, stable ids. |
+| UI | `public/js/app.js`, `public/styles.css` | Vanilla ES modules, pointer drag + tap-to-move, local save. |
+| Activity auth | `public/js/discord.js` + `public/vendor/embedded-app-sdk.js` | Discord SDK handshake, code exchange, session token. |
+| Level manifest | `public/data/levels.json` | 1,096 dailies + 500 endless levels, every natural board solver-checked. |
+| Worker | `worker/index.js` | API, interactions, OAuth exchange, bot posts, cron. |
+| Discord helpers | `worker/lib/discord.js`, `worker/lib/verify.js` | REST calls and Ed25519 request verification. |
+| Data | D1 `word-solitaire` | Sessions, players, results, progress, channels, rate limits. |
+| Legal | `public/privacy/`, `public/terms/`, `public/legal.css` | Static, public, no JavaScript. |
+
+The client generates boards itself from the manifest (`seed` + category ids +
+budget), so the Worker never solves a level at request time.
+
+## Run locally
+
+```bash
+cd word-solitaire
+cp .dev.vars.example .dev.vars        # Discord values optional for the web game
+npx wrangler d1 migrations apply word-solitaire --local
+npx wrangler dev
+```
+
+Open http://localhost:8787. Without Discord secrets the web game and the
+anonymous API work; `/api/interactions` returns 501 and no bot messages are
+posted. Set `DISCORD_API_BASE` in `.dev.vars` only to point the Worker's REST
+calls at a mock during local tests.
+
+Tests:
+
+```bash
+npm test
+```
+
+Covers the engine rules, deterministic boards, solver replay, the full manifest,
+the Ed25519 interaction checks, launch responses, setup permissions, and the
+anonymous web result path.
+
+## Deploy
+
+Pushes to `main` deploy through the **Cloudflare Workers Builds** integration
+for this repository. The build command runs the tests, then the deploy command
+applies D1 migrations and runs `wrangler deploy`. No GitHub API token or
+repository secret is involved: Cloudflare's Git connection authenticates the
+deploy, and the Discord Worker secrets stay in Cloudflare.
+
+One-time connection in the Cloudflare dashboard:
+
+1. Workers & Pages → **word-solitaire** → **Settings** → **Builds**.
+2. Connect `zarguell/word-solitaire`; production branch `main`.
+3. Root directory `/`; build command `npm ci && npm test`; deploy command
+   `npm run deploy:ci`.
+4. Save. Every push to `main` builds, tests and deploys.
+
+`npm run deploy:ci` runs
+`CI=true wrangler d1 migrations apply word-solitaire --remote && wrangler deploy`.
+If the integration token cannot edit D1, run the migration manually (below) and
+set the deploy command to `npx wrangler deploy`.
+
+### Manual deploy (fallback)
+
+1. Level manifest (committed; rebuild after editing content or difficulty):
+
+   ```bash
+   npm run build:levels
+   node scripts/build-levels.mjs --days 30 --endless 30   # quick sample
+   ```
+
+   Every natural deal is solved; deals without a solution are rejected. The
+   fallback deal is solvable by construction (one category per column, category
+   card exposed). Deals promote two category cards to exposed column ends so the
+   opening never forces a blind stock draw, then re-solve.
+
+2. Database:
+
+   ```bash
+   CI=1 npx wrangler d1 migrations apply word-solitaire --remote
+   ```
+
+3. Worker secrets and Discord portal settings: follow
+   [docs/discord-app.md](docs/discord-app.md). The four secrets are
+   `DISCORD_PUBLIC_KEY`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`,
+   `DISCORD_BOT_TOKEN`.
+
+4. Deploy (CI does this on push once the secrets are set):
+
+   ```bash
+   npx wrangler deploy
+   ```
+
+`wrangler.jsonc` binds `word-solitaire.sechostlab.com` as a Worker custom
+domain; the DNS record and certificate are created on deploy. Crons:
+`5 0 * * *` (daily boards) and `55 23 * * *` (daily summaries).
+
+5. Register the commands:
+
+   ```bash
+   DISCORD_CLIENT_ID=<app id> DISCORD_BOT_TOKEN=<bot token> node scripts/register-commands.mjs
+   ```
+
+6. In a channel: `/word-solitaire-setup`. It posts today's daily immediately.
+
+The game runs on the web before any of this; the Discord features activate once
+the app exists and the secrets are set.
+
+## Discord architecture
+
+The Activity is a normal web page served through Discord's proxy
+(`<app>.discordsays.com`), which maps `/` to this Worker. API calls travel the
+same origin.
+
+```
+Discord client
+  └── iframe: Activity page (our assets, proxied)
+        ├── SDK ready → authorize → code
+        ├── POST /api/token {code, guildId, channelId}
+        │     Worker → Discord OAuth token → /oauth2/@me
+        │     Worker → bot getChannel/getGuildMember → launch check → D1 session
+        └── game API calls with Bearer <session token>
+              Worker → D1 + bot messages
+```
+
+- The Worker keeps a random 32-byte session token, stores only its SHA-256, and
+  expires it after 12 hours. The OAuth token is returned once to complete the
+  SDK handshake and is never stored.
+- The token exchange requires a recent launch recorded from a signed
+  interaction, the bot must be able to see the channel, and the user must be in
+  the guild.
+- Every game write that carries a bearer token uses the Discord identity; an
+  invalid or expired token returns 401 and is never silently downgraded to the
+  anonymous id.
+- Interaction signatures are Ed25519-verified over `timestamp + body`, with a
+  300-second timestamp window.
+
+### API
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/config` | Public client id + whether the Discord app is configured |
+| `GET /api/health` | Liveness + Discord configuration |
+| `POST /api/interactions` | Discord interactions (PING, launch, setup, stats, forget, Play button) |
+| `POST /api/token` | OAuth code exchange → session token |
+| `POST /api/daily/result` | Record a daily result; post/edit the player card |
+| `POST /api/progress` | Record endless progress; milestone every 10 levels |
+
+## Level pipeline
+
+- `seedFor(mode, key, attempt)` hashes to a 32-bit seed; shuffles use
+  `mulberry32`, so builds are identical in Node, the browser and tests.
+- Difficulty: 5 categories through level 15 then 6; 4 tableau columns then 5;
+  face-down ratio 0.38 → 0.58; buffer 15 → 6. Daily is fixed at 5 categories, 4
+  columns, 4 foundation slots.
+- Manifest entries are `{ s: seed, m: maxMoves, c: [categoryIds], safe?: 1 }`.
+  Past the manifest window (2029-11-27 or level 500) the client uses the safe
+  builder, so endless mode never runs out.
+- `maxMoves = solver baseline + difficulty buffer`. The builder replays the
+  solver's path and fails if it does not win.
+- Every generated board exposes at least two category cards.
+
+## Persistence and privacy
+
+- The client stores the current board, undo history (capped), endless progress
+  and daily state in `localStorage`. Sessions are keyed by a board fingerprint,
+  so a rebuilt manifest cannot restore a mismatched board.
+- Web identities are anonymous UUIDs hashed before storage. Discord identities
+  are the Discord user id, username and avatar. The worker stores no IP
+  addresses, emails or OAuth tokens.
+- Sessions are hashed; display names are trimmed to 24 characters; every bot
+  payload disables mentions. Write APIs are rate-limited in D1 with a fixed
+  60-second window: 30 results/progress calls per Discord user (or web IP) and
+  20 token exchanges per IP, returning `429` with `Retry-After: 60`. Discord
+  interactions are gated by Ed25519 signatures instead of IP limits (they arrive
+  from Discord's shared egress); JSON bodies are capped at 4 KiB and
+  interactions at 32 KiB.
+- No raw IP addresses are stored: the rate limiter keeps a truncated SHA-256 of
+  the request IP for at most 24 hours. Daily results are pruned after 400 days;
+  anonymous endless progress is pruned after 400 days without an update.
+  Discord sessions expire after 12 hours; launch records are pruned daily.
+- `/word-solitaire-forget` deletes the caller's sessions, results, progress,
+  milestones, launches and player row. Messages already posted in Discord stay
+  in the channel (the bot would need to delete them individually).
+- Results older than 400 days are pruned by the nightly cron, along with
+  anonymous progress untouched for 400 days, expired sessions and old launches.
+- Public legal pages: `/privacy/` and `/terms/` (also the URLs for the Discord
+  app's General Information → Terms of Service / Privacy Policy fields).
+
+## Design notes
+
+- Cards are text first: face-up words stay fully readable; spacing compresses
+  only when a column would exceed the board height.
+- Category cards are distinguished by a gold border, crown badge and theme tab,
+  not by color alone.
+- Motion: deal-in, flips, foundation clears, rejected-drop wiggle, low-move
+  pulse. Sound is synthesized WebAudio (off switch in Settings).
+- CSP allows Discord framing (`frame-ancestors`) and blocks everything else;
+  `X-Frame-Options` is intentionally absent so the Activity can load.
+- `prefers-reduced-motion` is not yet honored.
+
+## Follow-ups
+
+- A public daily leaderboard page (the D1 rows exist).
+- Server-side replay verification for competitive seasons.
+- A service worker for offline reloads.
+- Image cards for later phases.

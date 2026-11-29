@@ -1,0 +1,1023 @@
+// Word Solitaire — Discord app Worker.
+//
+// Two surfaces share this Worker:
+//   * /api/*           game results, OAuth session exchange, interactions
+//   * everything else  static assets from the assets binding
+//
+// The Discord app is an Activity: `/word-solitaire` (or the Play button on a
+// daily post) launches the game inside Discord, the embedded SDK authorizes the
+// user, and the Worker exchanges the one-time code for an OAuth token. The
+// Worker keeps its own short-lived session token (hashed in D1) so game API
+// calls never re-hit Discord. The bot posts daily boards, per-player results,
+// guild summaries and endless milestones.
+
+import { verifyDiscordRequest } from "./lib/verify.js";
+import {
+  DiscordError,
+  createMessage,
+  editMessage,
+  exchangeCode,
+  getChannel,
+  getGuildMember,
+  getOauthUser,
+} from "./lib/discord.js";
+
+const DAY_MS = 86400000;
+const DAILY_EPOCH = Date.UTC(2026, 0, 1);
+const SITE_URL = "https://word-solitaire.sechostlab.com";
+const MAX_JSON_BODY_BYTES = 4096;
+const MAX_INTERACTION_BYTES = 32768;
+const MAX_TIMESTAMP_SKEW_SECONDS = 300;
+const RATE_WINDOW_MS = 60000;
+const USER_RATE_LIMIT = 30;
+const TOKEN_RATE_LIMIT = 20;
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const LAUNCH_WINDOW_MS = 30 * 60 * 1000;
+const RESULTS_RETENTION_DAYS = 400;
+const SESSION_CLEANUP_MS = 2 * DAY_MS;
+const CHANNEL_LIMIT = 100;
+
+const PLAYER_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const SNOWFLAKE_PATTERN = /^\d{17,20}$/;
+const TOKEN_PATTERN = /^[0-9a-f]{64}$/i;
+
+const INTERACTION_PING = 1;
+const INTERACTION_APPLICATION_COMMAND = 2;
+const INTERACTION_MESSAGE_COMPONENT = 3;
+const RESPONSE_PONG = 1;
+const RESPONSE_CHANNEL_MESSAGE = 4;
+const RESPONSE_LAUNCH_ACTIVITY = 12;
+const EPHEMERAL = 64;
+const MANAGE_GUILD = 0x20n;
+
+const COMMAND_LAUNCH = "word-solitaire";
+const COMMAND_SETUP = "word-solitaire-setup";
+const COMMAND_STATS = "word-solitaire-stats";
+const COMMAND_FORGET = "word-solitaire-forget";
+const PLAY_CUSTOM_ID = "ws:play";
+
+const JSON_HEADERS = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+};
+
+function json(body, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...JSON_HEADERS, ...extraHeaders },
+  });
+}
+
+const badRequest = (error = "invalid_request") => json({ error }, 400);
+const notFound = () => json({ error: "not_found" }, 404);
+const unavailable = () => json({ error: "unavailable" }, 503);
+const rateLimited = () => json({ error: "rate_limited" }, 429, { "retry-after": "60" });
+
+/* --------------------------------------------------------------- helpers */
+
+function utcDate(ms = Date.now()) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function dateLabel(date) {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function dateParts(date) {
+  const [year, month, day] = date.split("-").map(Number);
+  return [year, month - 1, day];
+}
+
+function dayNumber(date) {
+  return Math.floor(Date.UTC(...dateParts(date)) / DAY_MS);
+}
+
+function dailyNumber(date) {
+  return Math.floor((Date.UTC(...dateParts(date)) - DAILY_EPOCH) / DAY_MS) + 1;
+}
+
+function previousDate(date) {
+  return new Date(Date.UTC(...dateParts(date)) - DAY_MS).toISOString().slice(0, 10);
+}
+
+function cleanName(value) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 24);
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function playerHashForKey(key) {
+  return sha256Hex(`word-solitaire:${key}`);
+}
+
+function randomSessionToken() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function readBodyText(request, cap) {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > cap) return { tooLarge: true, text: null };
+  let text;
+  try {
+    text = await request.text();
+  } catch {
+    return { tooLarge: false, text: null };
+  }
+  if (new TextEncoder().encode(text).length > cap) return { tooLarge: true, text: null };
+  return { tooLarge: false, text };
+}
+
+async function readJson(request, cap = MAX_JSON_BODY_BYTES) {
+  const { tooLarge, text } = await readBodyText(request, cap);
+  if (tooLarge) return { tooLarge: true, body: null };
+  if (typeof text !== "string") return { tooLarge: false, body: null };
+  try {
+    const body = JSON.parse(text);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return { tooLarge: false, body: null };
+    return { tooLarge: false, body };
+  } catch {
+    return { tooLarge: false, body: null };
+  }
+}
+
+async function limited(db, subject, limit, now) {
+  if (!db) return false;
+  try {
+    const windowStart = Math.floor(now / RATE_WINDOW_MS) * RATE_WINDOW_MS;
+    const row = await db
+      .prepare(
+        "INSERT INTO rate_limits (subject, window_start, count) VALUES (?, ?, 1) " +
+          "ON CONFLICT(subject, window_start) DO UPDATE SET count = count + 1 RETURNING count",
+      )
+      .bind(subject, windowStart)
+      .first();
+    return Number(row?.count ?? 0) > limit;
+  } catch {
+    return false;
+  }
+}
+
+async function ipSubject(request) {
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  return `ip:${(await sha256Hex(`ws-ip:${ip}`)).slice(0, 16)}`;
+}
+
+function ephemeral(payload) {
+  return json({
+    type: RESPONSE_CHANNEL_MESSAGE,
+    data: { ...payload, flags: EPHEMERAL, allowed_mentions: { parse: [] } },
+  });
+}
+
+function hasManageGuild(member) {
+  const raw = member?.permissions;
+  if (typeof raw !== "string" || !/^\d+$/.test(raw)) return false;
+  try {
+    return (BigInt(raw) & MANAGE_GUILD) === MANAGE_GUILD;
+  } catch {
+    return false;
+  }
+}
+
+function interactionUser(interaction) {
+  const candidate = interaction?.member?.user ?? interaction?.user;
+  if (!candidate || typeof candidate.id !== "string" || !SNOWFLAKE_PATTERN.test(candidate.id)) return null;
+  return {
+    id: candidate.id,
+    username: cleanName(candidate.username) || "Player",
+    avatar: typeof candidate.avatar === "string" ? candidate.avatar : null,
+  };
+}
+
+function avatarUrl(discordId, avatar) {
+  if (!avatar || !discordId) return undefined;
+  return `https://cdn.discordapp.com/avatars/${discordId}/${avatar}.png?size=64`;
+}
+
+function playRow(label = "Play now") {
+  return {
+    type: 1,
+    components: [{ type: 2, style: 1, label, custom_id: PLAY_CUSTOM_ID }],
+  };
+}
+
+function starRow(movesLeft, movesUsed) {
+  const total = Math.max(1, movesLeft + movesUsed);
+  const ratio = movesLeft / total;
+  const stars = ratio >= 0.22 ? 3 : ratio >= 0.1 ? 2 : 1;
+  return `${"🟨".repeat(stars)}${"⬜".repeat(3 - stars)}`;
+}
+
+/* --------------------------------------------------------------- identity */
+
+async function identityFromRequest(request, env, body) {
+  const header = request.headers.get("authorization") || "";
+  const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
+  if (match) {
+    if (!TOKEN_PATTERN.test(match[1])) return null;
+    const tokenHash = await sha256Hex(match[1]);
+    let row;
+    try {
+      row = await env.DB.prepare(
+        "SELECT s.discord_id, s.guild_id, s.channel_id, s.expires_at, p.username, p.avatar " +
+          "FROM sessions s LEFT JOIN players p ON p.discord_id = s.discord_id WHERE s.token_hash = ?",
+      )
+        .bind(tokenHash)
+        .first();
+    } catch {
+      return null;
+    }
+    if (!row || Number(row.expires_at) <= Date.now()) return null;
+    return {
+      kind: "discord",
+      discordId: row.discord_id,
+      name: cleanName(row.username) || "Player",
+      avatar: row.avatar,
+      guildId: row.guild_id || null,
+      channelId: row.channel_id || null,
+      playerHash: await playerHashForKey(`discord:${row.discord_id}`),
+    };
+  }
+
+  const playerId = String(body?.playerId || "");
+  if (!PLAYER_PATTERN.test(playerId)) return null;
+  return {
+    kind: "web",
+    discordId: null,
+    name: cleanName(body?.name),
+    avatar: null,
+    guildId: null,
+    channelId: null,
+    playerHash: await playerHashForKey(playerId),
+  };
+}
+
+async function resolveChannelForGuild(env, guildId) {
+  if (!guildId) return null;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT channel_id FROM channels WHERE guild_id = ? AND enabled = 1 ORDER BY created_at ASC LIMIT 1",
+    )
+      .bind(guildId)
+      .first();
+    return row?.channel_id ? String(row.channel_id) : null;
+  } catch {
+    return null;
+  }
+}
+
+/* --------------------------------------------------------------- discord */
+
+async function recordLaunch(env, interaction) {
+  const user = interactionUser(interaction);
+  const guildId = typeof interaction.guild_id === "string" ? interaction.guild_id : "";
+  const channelId = typeof interaction.channel_id === "string" ? interaction.channel_id : "";
+  if (!user || !env?.DB) return false;
+  if (guildId && !SNOWFLAKE_PATTERN.test(guildId)) return false;
+  if (!SNOWFLAKE_PATTERN.test(channelId)) return false;
+  try {
+    await env.DB.prepare(
+      "INSERT INTO launches (discord_id, guild_id, channel_id, created_at) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(discord_id, guild_id, channel_id) DO UPDATE SET created_at = excluded.created_at",
+    )
+      .bind(user.id, guildId, channelId, Date.now())
+      .run();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hasRecentLaunch(env, discordId, guildId, channelId, now) {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT created_at FROM launches WHERE discord_id = ? AND guild_id = ? AND channel_id = ?",
+    )
+      .bind(discordId, guildId || "", channelId)
+      .first();
+    return Number(row?.created_at) > now - LAUNCH_WINDOW_MS;
+  } catch {
+    return false;
+  }
+}
+
+function playButtonComponent() {
+  return playRow("Play daily");
+}
+
+/* -------------------------------------------------------------- messages */
+
+async function postDailyChallenge(env, channelId, date) {
+  if (!env.DISCORD_BOT_TOKEN) return false;
+  const number = dailyNumber(date);
+  try {
+    const existing = await env.DB.prepare(
+      "SELECT challenge_at FROM channel_posts WHERE channel_id = ? AND date = ?",
+    )
+      .bind(channelId, date)
+      .first();
+    if (existing?.challenge_at) return true;
+
+    await createMessage(env, channelId, {
+      content: `**Daily #${number}** is ready. Same board for everyone.`,
+      embeds: [
+        {
+          title: `Word Solitaire — Daily #${number}`,
+          description:
+            "Open the category cards, collect their words, and clear the board before the moves run out.",
+          url: `${SITE_URL}/?mode=daily`,
+          color: 0x1e7a46,
+          fields: [
+            { name: "Board", value: dateLabel(date), inline: true },
+            { name: "Resets", value: "midnight UTC", inline: true },
+          ],
+          footer: { text: "Play in Discord or at word-solitaire.sechostlab.com" },
+        },
+      ],
+      components: [playButtonComponent()],
+      allowed_mentions: { parse: [] },
+    });
+
+    await env.DB.prepare(
+      "INSERT INTO channel_posts (channel_id, date, challenge_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
+        "ON CONFLICT(channel_id, date) DO UPDATE SET challenge_at = excluded.challenge_at",
+    )
+      .bind(channelId, date)
+      .run();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function postDailySummary(env, channelId, guildId, date) {
+  if (!env.DISCORD_BOT_TOKEN || !guildId) return false;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS players, COALESCE(SUM(won), 0) AS wins FROM daily_results WHERE guild_id = ? AND date = ?",
+    )
+      .bind(guildId, date)
+      .first();
+    const players = Number(row?.players ?? 0);
+    if (!players) return false;
+
+    const wins = Number(row?.wins ?? 0);
+    const top = await env.DB.prepare(
+      "SELECT name, moves_left FROM daily_results WHERE guild_id = ? AND date = ? AND won = 1 " +
+        "ORDER BY moves_left DESC, created_at ASC LIMIT 5",
+    )
+      .bind(guildId, date)
+      .all();
+    const rows = Array.isArray(top?.results) ? top.results : [];
+    const medals = ["🥇", "🥈", "🥉", "4.", "5."];
+    const lines = [`**${players}** played · **${wins}** cleared · ${Math.round((wins / players) * 100)}%`];
+    if (rows.length) {
+      lines.push("");
+      rows.forEach((entry, index) => {
+        lines.push(`${medals[index]} **${entry.name || "Anonymous"}** — ${entry.moves_left} moves left`);
+      });
+    } else {
+      lines.push("Nobody cleared it today.");
+    }
+
+    await createMessage(env, channelId, {
+      embeds: [
+        {
+          title: `Daily #${dailyNumber(date)} results`,
+          description: lines.join("\n"),
+          url: `${SITE_URL}/?mode=daily`,
+          color: 0xf6c445,
+          footer: { text: dateLabel(date) },
+        },
+      ],
+      allowed_mentions: { parse: [] },
+    });
+
+    await env.DB.prepare(
+      "INSERT INTO channel_posts (channel_id, date, summary_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
+        "ON CONFLICT(channel_id, date) DO UPDATE SET summary_at = excluded.summary_at",
+    )
+      .bind(channelId, date)
+      .run();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function postPlayerDaily(env, identity, date, won, movesLeft, movesUsed, previous) {
+  if (identity.kind !== "discord" || !identity.guildId || !env.DISCORD_BOT_TOKEN) return false;
+  const improved =
+    !previous ||
+    (won && !Number(previous.won)) ||
+    (Boolean(won) === Boolean(previous.won) && movesLeft > Number(previous.moves_left));
+  if (!improved && previous?.message_id) return false;
+
+  const channelId = (previous?.channel_id && SNOWFLAKE_PATTERN.test(String(previous.channel_id)))
+    ? String(previous.channel_id)
+    : identity.channelId;
+  if (!channelId || !SNOWFLAKE_PATTERN.test(channelId)) return false;
+
+  const number = dailyNumber(date);
+  const payload = {
+    embeds: [
+      {
+        author: { name: identity.name, icon_url: avatarUrl(identity.discordId, identity.avatar) },
+        title: `Daily #${number}`,
+        description: won
+          ? `Cleared with **${movesLeft}** moves left.\n${starRow(movesLeft, movesUsed)}`
+          : `Out of moves after **${movesUsed}** moves.\n⬜⬜⬜`,
+        color: won ? 0xf6c445 : 0x8a94a3,
+        url: `${SITE_URL}/?mode=daily`,
+        footer: { text: dateLabel(date) },
+      },
+    ],
+    components: [playButtonComponent()],
+    allowed_mentions: { parse: [] },
+  };
+
+  try {
+    if (previous?.message_id) {
+      await editMessage(env, channelId, String(previous.message_id), payload);
+    } else {
+      const message = await createMessage(env, channelId, payload);
+      if (message?.id) {
+        await env.DB.prepare(
+          "UPDATE daily_results SET message_id = ?, guild_id = ?, channel_id = ? WHERE date = ? AND player_hash = ?",
+        )
+          .bind(String(message.id), identity.guildId, channelId, date, identity.playerHash)
+          .run();
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* ------------------------------------------------------------- api: daily */
+
+async function handleDailyResult(env, identity, now, body) {
+  const { date, won } = body;
+  if (!DATE_PATTERN.test(String(date || ""))) return badRequest("invalid_date");
+  if (Math.abs(dayNumber(date) - dayNumber(utcDate(now))) > 1) return badRequest("stale_date");
+  if (typeof won !== "boolean") return badRequest("invalid_result");
+
+  const used = Math.max(0, Math.min(500, Math.floor(Number(body.movesUsed) || 0)));
+  const left = Math.max(0, Math.min(500, Math.floor(Number(body.movesLeft) || 0)));
+  const db = env.DB;
+
+  let previous = null;
+  try {
+    previous = await db
+      .prepare("SELECT won, moves_left, message_id, channel_id FROM daily_results WHERE date = ? AND player_hash = ?")
+      .bind(date, identity.playerHash)
+      .first();
+  } catch {
+    return unavailable();
+  }
+
+  try {
+    await db
+      .prepare(
+        "INSERT INTO daily_results (date, player_hash, name, won, moves_used, moves_left, discord_id, guild_id, channel_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT(date, player_hash) DO UPDATE SET " +
+          "won = MAX(excluded.won, daily_results.won), " +
+          "moves_left = CASE WHEN excluded.won > daily_results.won " +
+          "OR (excluded.won = daily_results.won AND excluded.moves_left > daily_results.moves_left) " +
+          "THEN excluded.moves_left ELSE daily_results.moves_left END, " +
+          "moves_used = CASE WHEN excluded.won > daily_results.won " +
+          "OR (excluded.won = daily_results.won AND excluded.moves_left > daily_results.moves_left) " +
+          "THEN excluded.moves_used ELSE daily_results.moves_used END, " +
+          "name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE daily_results.name END, " +
+          "discord_id = COALESCE(daily_results.discord_id, excluded.discord_id), " +
+          "guild_id = COALESCE(daily_results.guild_id, excluded.guild_id), " +
+          "channel_id = COALESCE(daily_results.channel_id, excluded.channel_id)",
+      )
+      .bind(
+        date,
+        identity.playerHash,
+        identity.name,
+        won ? 1 : 0,
+        used,
+        left,
+        identity.discordId,
+        identity.guildId,
+        identity.channelId,
+      )
+      .run();
+  } catch {
+    return unavailable();
+  }
+
+  const posted = await postPlayerDaily(env, identity, date, won, left, used, previous);
+
+  let stats = null;
+  try {
+    stats = await db
+      .prepare("SELECT COUNT(*) AS players, COALESCE(SUM(won), 0) AS wins FROM daily_results WHERE date = ?")
+      .bind(date)
+      .first();
+  } catch {
+    stats = null;
+  }
+
+  return json({
+    ok: true,
+    posted,
+    discord: identity.kind === "discord",
+    players: Number(stats?.players ?? 0),
+    wins: Number(stats?.wins ?? 0),
+  });
+}
+
+/* ---------------------------------------------------------- api: progress */
+
+async function handleProgress(env, identity, now, body) {
+  const level = Math.floor(Number(body.level));
+  if (!Number.isFinite(level) || level < 1 || level > 100000) return badRequest("invalid_level");
+
+  const db = env.DB;
+  let previous = null;
+  try {
+    previous = await db
+      .prepare("SELECT level FROM progress WHERE player_hash = ?")
+      .bind(identity.playerHash)
+      .first();
+  } catch {
+    return unavailable();
+  }
+  const before = Number(previous?.level ?? 0);
+  if (level <= before) {
+    if (identity.name) {
+      await db
+        .prepare(
+          "UPDATE progress SET name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE player_hash = ?",
+        )
+        .bind(identity.name, identity.playerHash)
+        .run()
+        .catch(() => {});
+    }
+    return json({ ok: true, level: before || level, milestone: false });
+  }
+
+  try {
+    await db
+      .prepare(
+        "INSERT INTO progress (player_hash, name, level, discord_id) VALUES (?, ?, ?, ?) " +
+          "ON CONFLICT(player_hash) DO UPDATE SET level = excluded.level, " +
+          "name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE progress.name END, " +
+          "discord_id = COALESCE(progress.discord_id, excluded.discord_id), " +
+          "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+      )
+      .bind(identity.playerHash, identity.name, level, identity.discordId)
+      .run();
+  } catch {
+    return unavailable();
+  }
+
+  let milestone = false;
+  if (level >= 10 && level % 10 === 0 && identity.kind === "discord") {
+    try {
+      const seen = await db
+        .prepare("SELECT level FROM milestones WHERE player_hash = ? AND level = ?")
+        .bind(identity.playerHash, level)
+        .first();
+      if (!seen) {
+        await db
+          .prepare("INSERT OR IGNORE INTO milestones (player_hash, level) VALUES (?, ?)")
+          .bind(identity.playerHash, level)
+          .run();
+        const channelId = (await resolveChannelForGuild(env, identity.guildId)) || identity.channelId;
+        if (channelId && env.DISCORD_BOT_TOKEN) {
+          try {
+            await createMessage(env, channelId, {
+              embeds: [
+                {
+                  author: { name: identity.name, icon_url: avatarUrl(identity.discordId, identity.avatar) },
+                  title: `Level ${level} cleared`,
+                  description: `**${identity.name}** reached **Level ${level}** of the endless climb.`,
+                  url: `${SITE_URL}/?mode=endless`,
+                  color: 0x2f7fe0,
+                  footer: { text: `Milestone every 10 levels · ${dateLabel(utcDate(now))}` },
+                },
+              ],
+              components: [playRow("Keep climbing")],
+              allowed_mentions: { parse: [] },
+            });
+            milestone = true;
+          } catch {
+            milestone = false;
+          }
+        }
+      }
+    } catch {
+      milestone = false;
+    }
+  }
+
+  return json({ ok: true, level, milestone });
+}
+
+/* -------------------------------------------------------- api: token/session */
+
+async function handleToken(request, env, now) {
+  if (!env.DISCORD_CLIENT_ID || !env.DISCORD_CLIENT_SECRET || !env.DISCORD_BOT_TOKEN) {
+    return json({ error: "not_configured" }, 501);
+  }
+  const { tooLarge, text } = await readBodyText(request, MAX_JSON_BODY_BYTES);
+  if (tooLarge) return json({ error: "payload_too_large" }, 413);
+  if (typeof text !== "string") return badRequest();
+
+  let form;
+  try {
+    form = new URLSearchParams(text);
+  } catch {
+    return badRequest();
+  }
+  const code = form.get("code");
+  if (typeof code !== "string" || code.length < 8 || code.length > 512) return badRequest("invalid_code");
+  const redirectUri = form.get("redirect_uri") || "";
+  const guildId = form.get("guild_id") || "";
+  const channelId = form.get("channel_id") || "";
+  if (guildId && !SNOWFLAKE_PATTERN.test(guildId)) return badRequest("invalid_guild");
+  if (channelId && !SNOWFLAKE_PATTERN.test(channelId)) return badRequest("invalid_channel");
+
+  if (await limited(env.DB, await ipSubject(request), TOKEN_RATE_LIMIT, now)) return rateLimited();
+
+  let accessToken;
+  try {
+    accessToken = await exchangeCode(env, code, redirectUri);
+  } catch {
+    return json({ error: "token_exchange_failed" }, 502);
+  }
+
+  let user;
+  try {
+    user = await getOauthUser(env, accessToken);
+  } catch {
+    return json({ error: "token_exchange_failed" }, 502);
+  }
+
+  if (guildId) {
+    if (!channelId) return badRequest("invalid_channel");
+    try {
+      const channel = await getChannel(env, channelId);
+      if (!channel || String(channel.guild_id) !== guildId) return json({ error: "forbidden" }, 403);
+      await getGuildMember(env, guildId, user.id);
+    } catch (error) {
+      if (error instanceof DiscordError && (error.status === 403 || error.status === 404)) {
+        return json({ error: "forbidden" }, 403);
+      }
+      return json({ error: "discord_unavailable" }, 502);
+    }
+    if (!(await hasRecentLaunch(env, user.id, guildId, channelId, now))) {
+      return json({ error: "forbidden" }, 403);
+    }
+  }
+
+  const db = env.DB;
+  try {
+    await db
+      .prepare(
+        "INSERT INTO players (discord_id, username, avatar) VALUES (?, ?, ?) " +
+          "ON CONFLICT(discord_id) DO UPDATE SET username = excluded.username, avatar = excluded.avatar, " +
+          "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+      )
+      .bind(user.id, user.username, user.avatar)
+      .run();
+  } catch {
+    return unavailable();
+  }
+
+  const token = randomSessionToken();
+  const tokenHash = await sha256Hex(token);
+  try {
+    await db
+      .prepare(
+        "INSERT INTO sessions (token_hash, discord_id, guild_id, channel_id, expires_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind(tokenHash, user.id, guildId || null, channelId || null, now + SESSION_TTL_MS)
+      .run();
+    await db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now - SESSION_CLEANUP_MS).run();
+  } catch {
+    return unavailable();
+  }
+
+  return json({
+    access_token: accessToken,
+    session: {
+      token,
+      user: { id: user.id, username: user.username, avatar: user.avatar },
+      guildId: guildId || null,
+      channelId: channelId || null,
+    },
+  });
+}
+
+/* ------------------------------------------------------------- api: config */
+
+async function handleConfig(env) {
+  return json({
+    ok: true,
+    clientId: env.DISCORD_CLIENT_ID || null,
+    activity: Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET && env.DISCORD_PUBLIC_KEY && env.DISCORD_BOT_TOKEN),
+    discord: Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET && env.DISCORD_BOT_TOKEN),
+  });
+}
+
+/* ---------------------------------------------------------- interactions */
+
+async function handleInteractions(request, env, ctx) {
+  if (!env.DISCORD_PUBLIC_KEY) return json({ error: "not_configured" }, 501);
+  const { tooLarge, text } = await readBodyText(request, MAX_INTERACTION_BYTES);
+  if (tooLarge) return json({ error: "payload_too_large" }, 413);
+  if (typeof text !== "string") return badRequest();
+
+  const signature = request.headers.get("x-signature-ed25519");
+  const timestamp = request.headers.get("x-signature-timestamp");
+  const now = Date.now();
+  const uploadedAt = Number(timestamp);
+  if (!Number.isFinite(uploadedAt) || Math.abs(Math.floor(now / 1000) - uploadedAt) > MAX_TIMESTAMP_SKEW_SECONDS) {
+    return json({ error: "invalid_signature" }, 401);
+  }
+  const valid = await verifyDiscordRequest({
+    publicKeyHex: env.DISCORD_PUBLIC_KEY,
+    signatureHex: signature,
+    timestamp,
+    body: text,
+  });
+  if (!valid) return json({ error: "invalid_signature" }, 401);
+
+  let interaction;
+  try {
+    interaction = JSON.parse(text);
+  } catch {
+    return badRequest();
+  }
+  if (!interaction || typeof interaction !== "object") return badRequest();
+
+  if (interaction.type === INTERACTION_PING) return json({ type: RESPONSE_PONG });
+
+  if (interaction.type === INTERACTION_MESSAGE_COMPONENT) {
+    if (interaction.data?.custom_id !== PLAY_CUSTOM_ID) return badRequest("unknown_component");
+    await recordLaunch(env, interaction);
+    return json({ type: RESPONSE_LAUNCH_ACTIVITY });
+  }
+
+  if (interaction.type !== INTERACTION_APPLICATION_COMMAND) return badRequest("unsupported_interaction");
+  const name = interaction.data?.name;
+
+  if (name === COMMAND_LAUNCH) {
+    await recordLaunch(env, interaction);
+    return json({ type: RESPONSE_LAUNCH_ACTIVITY });
+  }
+
+  if (name === COMMAND_SETUP) return handleSetup(interaction, env, ctx);
+  if (name === COMMAND_STATS) return handleStats(interaction, env);
+  if (name === COMMAND_FORGET) return handleForget(interaction, env);
+  return badRequest("unknown_command");
+}
+
+async function handleSetup(interaction, env, ctx) {
+  if (!hasManageGuild(interaction.member)) {
+    return ephemeral({ content: "You need **Manage Server** to use this." });
+  }
+  const guildId = interaction.guild_id;
+  const channelId = interaction.channel_id;
+  if (!SNOWFLAKE_PATTERN.test(String(guildId || "")) || !SNOWFLAKE_PATTERN.test(String(channelId || ""))) {
+    return ephemeral({ content: "Run this inside a server text channel." });
+  }
+  if (!env.DB) return ephemeral({ content: "Storage is not configured." });
+
+  const options = Array.isArray(interaction.data?.options) ? interaction.data.options : [];
+  const enabledOption = options.find((option) => option?.name === "enabled");
+  const enabled = enabledOption ? Boolean(enabledOption.value) : true;
+
+  try {
+    if (enabled) {
+      await env.DB.prepare(
+        "INSERT INTO channels (channel_id, guild_id, enabled) VALUES (?, ?, 1) " +
+          "ON CONFLICT(channel_id) DO UPDATE SET guild_id = excluded.guild_id, enabled = 1",
+      )
+        .bind(channelId, guildId)
+        .run();
+    } else {
+      await env.DB.prepare("UPDATE channels SET enabled = 0 WHERE channel_id = ?").bind(channelId).run();
+    }
+  } catch {
+    return ephemeral({ content: "Could not save that right now. Try again later." });
+  }
+
+  if (enabled && ctx?.waitUntil) {
+    ctx.waitUntil(postDailyChallenge(env, channelId, utcDate()));
+  }
+
+  return ephemeral({
+    content: enabled
+      ? "Daily challenges and results will post in this channel."
+      : "Daily posts are off in this channel.",
+  });
+}
+
+async function handleStats(interaction, env) {
+  const user = interactionUser(interaction);
+  if (!user) return badRequest();
+  if (!env.DB) return ephemeral({ content: "Storage is not configured." });
+
+  let daily;
+  let dates;
+  let progress;
+  try {
+    daily = await env.DB.prepare(
+      "SELECT COUNT(*) AS played, COALESCE(SUM(won), 0) AS wins, MAX(CASE WHEN won = 1 THEN moves_left END) AS best " +
+        "FROM daily_results WHERE discord_id = ?",
+    )
+      .bind(user.id)
+      .first();
+    dates = await env.DB.prepare("SELECT date FROM daily_results WHERE discord_id = ? ORDER BY date DESC LIMIT 400")
+      .bind(user.id)
+      .all();
+    progress = await env.DB.prepare("SELECT level FROM progress WHERE discord_id = ?").bind(user.id).first();
+  } catch {
+    return ephemeral({ content: "Could not read your stats right now." });
+  }
+
+  const played = Number(daily?.played ?? 0);
+  const wins = Number(daily?.wins ?? 0);
+  const best = daily?.best === null || daily?.best === undefined ? null : Number(daily.best);
+  const level = Number(progress?.level ?? 0);
+  const today = utcDate();
+  const rows = Array.isArray(dates?.results) ? dates.results.map((row) => String(row.date)) : [];
+  const set = new Set(rows);
+  let cursor = set.has(today) ? today : previousDate(today);
+  let streak = 0;
+  while (set.has(cursor)) {
+    streak += 1;
+    cursor = previousDate(cursor);
+  }
+
+  const lines = played
+    ? [
+        `Daily played: **${played}**`,
+        `Daily solved: **${wins}**`,
+        `Best daily: **${best === null ? "—" : `${best} moves left`}**`,
+        `Daily streak: **${streak} day${streak === 1 ? "" : "s"}**`,
+        `Endless best: **${level ? `Level ${level}` : "—"}**`,
+      ]
+    : ["No dailies yet. Launch the Activity and clear today's board.", `Endless best: **${level ? `Level ${level}` : "—"}**`];
+
+  return ephemeral({
+    embeds: [
+      {
+        author: { name: user.username, icon_url: avatarUrl(user.id, user.avatar) },
+        title: "Word Solitaire — your record",
+        description: lines.join("\n"),
+        color: 0x1e7a46,
+      },
+    ],
+  });
+}
+
+async function handleForget(interaction, env) {
+  const user = interactionUser(interaction);
+  if (!user) return badRequest();
+  if (!env.DB) return ephemeral({ content: "Storage is not configured." });
+  const hash = await playerHashForKey(`discord:${user.id}`);
+  try {
+    await env.DB.prepare("DELETE FROM sessions WHERE discord_id = ?").bind(user.id).run();
+    await env.DB.prepare("DELETE FROM launches WHERE discord_id = ?").bind(user.id).run();
+    await env.DB.prepare("DELETE FROM daily_results WHERE discord_id = ? OR player_hash = ?").bind(user.id, hash).run();
+    await env.DB.prepare("DELETE FROM progress WHERE discord_id = ? OR player_hash = ?").bind(user.id, hash).run();
+    await env.DB.prepare("DELETE FROM milestones WHERE player_hash = ?").bind(hash).run();
+    await env.DB.prepare("DELETE FROM players WHERE discord_id = ?").bind(user.id).run();
+  } catch {
+    return ephemeral({ content: "Could not delete your data right now." });
+  }
+  return ephemeral({
+    content: "Your Word Solitaire data was deleted. Messages already posted in this server stay in the channel.",
+  });
+}
+
+/* ---------------------------------------------------------------- cron */
+
+async function handleScheduled(controller, env) {
+  if (!env.DB || !env.DISCORD_BOT_TOKEN) return;
+  const scheduled = controller.scheduledTime || Date.now();
+  const date = utcDate(scheduled);
+  const cron = String(controller.cron || "");
+  const isSummary = cron.startsWith("55") || (!cron && new Date(scheduled).getUTCHours() >= 12);
+
+  let channels = [];
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT channel_id, guild_id FROM channels WHERE enabled = 1 ORDER BY created_at ASC LIMIT ?",
+    )
+      .bind(CHANNEL_LIMIT)
+      .all();
+    channels = Array.isArray(rows?.results) ? rows.results : [];
+  } catch {
+    return;
+  }
+
+  if (!isSummary) {
+    await Promise.allSettled(
+      channels.map((channel) => postDailyChallenge(env, String(channel.channel_id), date)),
+    );
+    return;
+  }
+
+  await Promise.allSettled(
+    channels.map((channel) =>
+      postDailySummary(env, String(channel.channel_id), String(channel.guild_id), date),
+    ),
+  );
+
+  try {
+    const cutoff = new Date(Date.now() - RESULTS_RETENTION_DAYS * DAY_MS).toISOString().slice(0, 10);
+    const updatedCutoff = new Date(Date.now() - RESULTS_RETENTION_DAYS * DAY_MS).toISOString();
+    await env.DB.prepare("DELETE FROM daily_results WHERE date < ?").bind(cutoff).run();
+    await env.DB.prepare("DELETE FROM progress WHERE discord_id IS NULL AND updated_at < ?").bind(updatedCutoff).run();
+    await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(Date.now() - SESSION_CLEANUP_MS).run();
+    await env.DB.prepare("DELETE FROM launches WHERE created_at < ?").bind(Date.now() - DAY_MS).run();
+    await env.DB.prepare("DELETE FROM rate_limits WHERE window_start < ?").bind(Date.now() - DAY_MS).run();
+  } catch {
+    /* cleanup is best effort */
+  }
+}
+
+/* ---------------------------------------------------------------- router */
+
+async function handleApi(request, env, ctx) {
+  const { pathname } = new URL(request.url);
+  if (pathname === "/api/config" && request.method === "GET") return handleConfig(env);
+  if (pathname === "/api/health" && request.method === "GET") {
+    return json({
+      ok: true,
+      discord: Boolean(
+        env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET && env.DISCORD_BOT_TOKEN && env.DISCORD_PUBLIC_KEY,
+      ),
+    });
+  }
+  if (pathname === "/api/interactions") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    return handleInteractions(request, env, ctx);
+  }
+  if (pathname === "/api/token") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    return handleToken(request, env, Date.now());
+  }
+
+  if (pathname === "/api/daily/result" || pathname === "/api/progress") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const { tooLarge, body } = await readJson(request);
+    if (tooLarge) return json({ error: "payload_too_large" }, 413);
+    if (!body) return badRequest();
+    const identity = await identityFromRequest(request, env, body);
+    if (!identity) {
+      return request.headers.get("authorization") ? json({ error: "unauthorized" }, 401) : badRequest("invalid_player");
+    }
+    const now = Date.now();
+    const subject = identity.kind === "discord" ? `user:${identity.discordId}` : await ipSubject(request);
+    if (await limited(env.DB, subject, USER_RATE_LIMIT, now)) return rateLimited();
+    return pathname === "/api/progress"
+      ? handleProgress(env, identity, now, body)
+      : handleDailyResult(env, identity, now, body);
+  }
+
+  return notFound();
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) {
+      try {
+        return await handleApi(request, env, ctx);
+      } catch {
+        return unavailable();
+      }
+    }
+    return env.ASSETS.fetch(request);
+  },
+  async scheduled(controller, env, ctx) {
+    await handleScheduled(controller, env);
+  },
+};

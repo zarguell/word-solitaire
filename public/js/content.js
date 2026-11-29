@@ -1,0 +1,104 @@
+// Category bank. Every category owns its words; a term may appear in more than
+// one category on purpose (Salsa, Scales, Shadow) so higher levels can be
+// deliberately ambiguous. Ids are stable: they end up in saved games and in the
+// precomputed level manifest, so never renumber or reuse one.
+
+export const CATEGORIES = [
+  // Cinema
+  { id: "cinema-horror", title: "Horror", theme: "Cinema", words: ["Scream", "Ghost", "Coffin", "Vampire", "Fangs", "Shadow"] },
+  { id: "cinema-comedy", title: "Comedy", theme: "Cinema", words: ["Joke", "Gag", "Laugh", "Standup", "Punchline"] },
+  { id: "cinema-drama", title: "Drama", theme: "Cinema", words: ["Tear", "Conflict", "Tragedy", "Monologue"] },
+  { id: "cinema-animation", title: "Animation", theme: "Cinema", words: ["Cartoon", "Frames", "Doodle", "Pixel", "Sketch"] },
+  { id: "cinema-action", title: "Action", theme: "Cinema", words: ["Chase", "Stunt", "Explosion", "Pursuit"] },
+  { id: "cinema-romance", title: "Romance", theme: "Cinema", words: ["Kiss", "Roses", "Proposal", "Candlelight"] },
+
+  // Pets
+  { id: "pets-dogs", title: "Dogs", theme: "Pets", words: ["Bark", "Leash", "Fetch", "Kennel", "Bone"] },
+  { id: "pets-cats", title: "Cats", theme: "Pets", words: ["Purr", "Whiskers", "Litter", "Meow", "Claws"] },
+  { id: "pets-birds", title: "Birds", theme: "Pets", words: ["Beak", "Feather", "Perch", "Chirp", "Aviary"] },
+  { id: "pets-fish", title: "Fish", theme: "Pets", words: ["Tank", "Fins", "Gill", "Bubble", "School"] },
+  { id: "pets-rodents", title: "Rodents", theme: "Pets", words: ["Hamster", "Wheel", "Nibble", "Burrow", "Cheek"] },
+  { id: "pets-reptiles", title: "Reptiles", theme: "Pets", words: ["Gecko", "Basking", "Molt", "Scales"] },
+
+  // Food
+  { id: "food-mexican", title: "Mexican", theme: "Food", words: ["Salsa", "Taco", "Burrito", "Nacho", "Guac"] },
+  { id: "food-italian", title: "Italian", theme: "Food", words: ["Pasta", "Pizza", "Pesto", "Risotto", "Gnocchi"] },
+  { id: "food-breakfast", title: "Breakfast", theme: "Food", words: ["Waffle", "Bacon", "Omelet", "Toast", "Cereal"] },
+  { id: "food-desserts", title: "Desserts", theme: "Food", words: ["Brownie", "Sundae", "Truffle", "Custard", "Sorbet"] },
+  { id: "food-spices", title: "Spices", theme: "Food", words: ["Cumin", "Paprika", "Basil", "Ginger", "Saffron"] },
+  { id: "food-fruit", title: "Fruit", theme: "Food", words: ["Mango", "Peach", "Pear", "Plum", "Cherry"] },
+
+  // Music
+  { id: "music-dances", title: "Dances", theme: "Music", words: ["Salsa", "Tango", "Waltz", "Samba", "Ballet"] },
+  { id: "music-instruments", title: "Instruments", theme: "Music", words: ["Guitar", "Cello", "Trumpet", "Snare", "Flute"] },
+  { id: "music-genres", title: "Genres", theme: "Music", words: ["Jazz", "Blues", "Techno", "Reggae", "Opera"] },
+  { id: "music-concert", title: "Concert", theme: "Music", words: ["Stage", "Encore", "Ticket", "Crowd", "Spotlight"] },
+
+  // Travel
+  { id: "travel-airport", title: "Airport", theme: "Travel", words: ["Runway", "Passport", "Boarding", "Luggage", "Customs"] },
+  { id: "travel-beach", title: "Beach", theme: "Travel", words: ["Sand", "Surf", "Towel", "Shell", "Wave"] },
+  { id: "travel-camping", title: "Camping", theme: "Travel", words: ["Tent", "Marshmallow", "Trail", "Lantern", "Compass"] },
+  { id: "travel-hotel", title: "Hotel", theme: "Travel", words: ["Lobby", "Suite", "Concierge", "Vacancy", "Keycard"] },
+  { id: "travel-roadtrip", title: "Road Trip", theme: "Travel", words: ["Highway", "Diner", "Motel", "Detour", "Map"] },
+
+  // Science
+  { id: "science-space", title: "Space", theme: "Science", words: ["Comet", "Orbit", "Nebula", "Rocket", "Meteor"] },
+  { id: "science-chemistry", title: "Chemistry", theme: "Science", words: ["Beaker", "Molecule", "Acid", "Catalyst", "Isotope"] },
+  { id: "science-biology", title: "Biology", theme: "Science", words: ["Cell", "Enzyme", "Mitosis", "Tissue", "Organ"] },
+  { id: "science-physics", title: "Physics", theme: "Science", words: ["Gravity", "Friction", "Photon", "Voltage", "Inertia"] },
+  { id: "science-lab", title: "Lab", theme: "Science", words: ["Goggles", "Pipette", "Bunsen", "Sample", "Gloves"] },
+
+  // Sports
+  { id: "sports-soccer", title: "Soccer", theme: "Sports", words: ["Goal", "Referee", "Cleats", "Penalty", "Corner"] },
+  { id: "sports-tennis", title: "Tennis", theme: "Sports", words: ["Racket", "Deuce", "Serve", "Baseline", "Volley"] },
+  { id: "sports-basketball", title: "Basketball", theme: "Sports", words: ["Dunk", "Rebound", "Dribble", "Hoop", "Assist"] },
+  { id: "sports-baseball", title: "Baseball", theme: "Sports", words: ["Pitcher", "Homerun", "Dugout", "Umpire", "Glove"] },
+  { id: "sports-olympics", title: "Olympics", theme: "Sports", words: ["Medal", "Podium", "Torch", "Relay", "Sprint"] },
+
+  // Weather
+  { id: "weather-rain", title: "Rain", theme: "Weather", words: ["Drizzle", "Puddle", "Umbrella", "Rainbow", "Downpour"] },
+  { id: "weather-winter", title: "Winter", theme: "Weather", words: ["Snowflake", "Blizzard", "Sled", "Frost", "Icicle"] },
+  { id: "weather-storms", title: "Storms", theme: "Weather", words: ["Thunder", "Lightning", "Hurricane", "Tornado", "Hail"] },
+  { id: "weather-heat", title: "Heat", theme: "Weather", words: ["Heatwave", "Sunburn", "Shade", "Drought", "Sweat"] },
+
+  // School
+  { id: "school-subjects", title: "Subjects", theme: "School", words: ["Algebra", "History", "Poetry", "Civics", "Calculus"] },
+  { id: "school-supplies", title: "Supplies", theme: "School", words: ["Pencil", "Eraser", "Compass", "Binder", "Ruler"] },
+  { id: "school-people", title: "People", theme: "School", words: ["Teacher", "Principal", "Janitor", "Coach", "Tutor"] },
+  { id: "school-rooms", title: "Rooms", theme: "School", words: ["Library", "Gym", "Cafeteria", "Lab", "Office"] },
+
+  // Ocean
+  { id: "ocean-creatures", title: "Creatures", theme: "Ocean", words: ["Octopus", "Dolphin", "Jellyfish", "Urchin", "Ray"] },
+  { id: "ocean-reef", title: "Reef", theme: "Ocean", words: ["Coral", "Anemone", "Sponge", "Clownfish", "Wrasse"] },
+  { id: "ocean-deep", title: "Deep Sea", theme: "Ocean", words: ["Trench", "Angler", "Glow", "Pressure", "Abyss"] },
+  { id: "ocean-boats", title: "Boats", theme: "Ocean", words: ["Sail", "Anchor", "Helm", "Dock", "Harbor"] },
+
+  // House
+  { id: "house-kitchen", title: "Kitchen", theme: "House", words: ["Spatula", "Kettle", "Fridge", "Blender", "Ladle"] },
+  { id: "house-garden", title: "Garden", theme: "House", words: ["Trowel", "Seedling", "Compost", "Trellis", "Mulch"] },
+  { id: "house-garage", title: "Garage", theme: "House", words: ["Wrench", "Tire", "Toolbox", "Sparkplug", "Jack"] },
+  { id: "house-bathroom", title: "Bathroom", theme: "House", words: ["Faucet", "Mirror", "Soap", "Tile", "Loofah"] },
+  { id: "house-closet", title: "Closet", theme: "House", words: ["Hanger", "Socks", "Shelf", "Drawer", "Scarf"] },
+
+  // Fantasy
+  { id: "fantasy-dragons", title: "Dragons", theme: "Fantasy", words: ["Scales", "Wings", "Hoard", "Flame", "Talon"] },
+  { id: "fantasy-magic", title: "Magic", theme: "Fantasy", words: ["Wand", "Potion", "Spell", "Rune", "Portal"] },
+  { id: "fantasy-kingdoms", title: "Kingdoms", theme: "Fantasy", words: ["Castle", "Throne", "Knight", "Banner", "Moat"] },
+  { id: "fantasy-creatures", title: "Creatures", theme: "Fantasy", words: ["Goblin", "Griffin", "Unicorn", "Troll", "Fairy"] },
+
+  // Internet
+  { id: "internet-coding", title: "Coding", theme: "Internet", words: ["Function", "Variable", "Loop", "Syntax", "Debug"] },
+  { id: "internet-social", title: "Social", theme: "Internet", words: ["Hashtag", "Follower", "Meme", "Viral", "Feed"] },
+  { id: "internet-hardware", title: "Hardware", theme: "Internet", words: ["Keyboard", "Mouse", "Monitor", "Router", "Cable"] },
+  { id: "internet-email", title: "Email", theme: "Internet", words: ["Inbox", "Reply", "Spam", "Subject", "Draft"] },
+];
+
+export const CATEGORY_BY_ID = Object.freeze(
+  Object.fromEntries(CATEGORIES.map((category) => [category.id, category])),
+);
+
+export const THEME_NAMES = Object.freeze(
+  [...new Set(CATEGORIES.map((category) => category.theme))].sort(),
+);
+
+export const CONTENT_VERSION = 1;

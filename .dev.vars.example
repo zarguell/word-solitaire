@@ -1,0 +1,9 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit real values.
+# Create the Discord application as described in docs/discord-app.md.
+DISCORD_PUBLIC_KEY=
+DISCORD_CLIENT_ID=
+DISCORD_CLIENT_SECRET=
+DISCORD_BOT_TOKEN=
+
+# Local only: point REST calls at a mock. Never set this in production.
+# DISCORD_API_BASE=http://127.0.0.1:8799/api/v10

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Privacy policy — Word Solitaire</title>
+    <meta
+      name="description"
+      content="What Word Solitaire stores locally, what reaches the server for web and Discord play, how long it is kept, and how to delete it."
+    />
+    <meta name="theme-color" content="#1e7a46" />
+    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/legal.css" />
+    <link rel="preload" href="/assets/fonts/baloo-2-800.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="top">
+        <a class="brand" href="/">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path d="M9 35h30l3-20-10 6-8-13-8 13-10-6 3 20Z" fill="currentColor" />
+            <rect x="9" y="38" width="30" height="4" rx="2" fill="currentColor" />
+          </svg>
+          Word Solitaire
+        </a>
+        <a class="play" href="/">Play</a>
+      </header>
+
+      <main class="card">
+        <p class="kicker">Privacy</p>
+        <h1>Privacy policy</h1>
+        <p class="meta">Effective 29 November 2026 · Version 2026-11-29</p>
+
+        <p>
+          Word Solitaire is a free word-category solitaire played at
+          <strong>word-solitaire.sechostlab.com</strong> and, if you add it, as an
+          <strong>Activity inside Discord</strong>. This page explains what the game stores, where
+          it is stored, how long it stays, and how to delete it.
+        </p>
+
+        <h2>In short</h2>
+        <ul>
+          <li>
+            The web game has <strong>no account</strong> and no tracking. Your board, settings and
+            progress live in your browser.
+          </li>
+          <li>
+            Finishing a daily, or climbing an endless level, sends a result to our server under a
+            random identifier stored in this browser. It is not linked to a person.
+          </li>
+          <li>
+            Playing the Discord Activity is <strong>not anonymous</strong>: Discord shares your user
+            id, username and avatar so the game can identify you and post your result.
+          </li>
+          <li>
+            No advertising, no analytics, no cross-site tracking. We do not sell or rent data.
+          </li>
+        </ul>
+
+        <h2>What stays on your device</h2>
+        <p>
+          The game uses your browser's local storage for the things it needs to resume a board and
+          remember your choices. Nothing here is uploaded unless you finish a daily or a level.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Storage key</th>
+                <th scope="col">What it holds</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>ws.player</code></td>
+                <td>A random identifier generated on first visit, used only to key results.</td>
+              </tr>
+              <tr>
+                <td><code>ws.settings</code></td>
+                <td>Your optional display name and the sound on/off choice.</td>
+              </tr>
+              <tr>
+                <td><code>ws.daily</code></td>
+                <td>Today's recorded result and whether it was submitted.</td>
+              </tr>
+              <tr>
+                <td><code>ws.endless</code></td>
+                <td>Your current and best endless level.</td>
+              </tr>
+              <tr>
+                <td><code>ws.session.*</code></td>
+                <td>The current board, its undo history and whether you dismissed the result.</td>
+              </tr>
+              <tr>
+                <td><code>ws.pending</code></td>
+                <td>Results waiting to be sent if the network was unavailable.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Inside the Discord Activity, the page also keeps a short-lived session token in
+          <code>sessionStorage</code> (<code>ws.discord.session</code>) so a page reload does not
+          require a second Discord handshake. It is removed when the Activity tab closes. The OAuth
+          access token is used once to finish the Discord handshake and is not saved.
+        </p>
+        <p>
+          Clearing site data for <strong>word-solitaire.sechostlab.com</strong> deletes the web game
+          data. In Discord, the Activity runs on Discord's proxy origin; clearing Discord's app data
+          removes it there.
+        </p>
+
+        <h2>What our server stores</h2>
+        <p>Game results are stored in Cloudflare D1. Two identities are possible:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Player</th>
+                <th scope="col">Data</th>
+                <th scope="col">Retention</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Web (anonymous)</td>
+                <td>
+                  A SHA-256 hash of the random browser identifier (not reversible), the optional
+                  display name, the daily result (date, win/loss, moves used, moves left), and the
+                  endless level.
+                </td>
+                <td>Daily results up to 400 days. Endless progress is removed after 400 days without an update.</td>
+              </tr>
+              <tr>
+                <td>Discord</td>
+                <td>
+                  Discord user id, username and avatar; daily results and endless progress; guild
+                  and channel ids plus the id of your result message; an announcement channel
+                  choice if a server admin set one; a 30-minute launch record used to authorise the
+                  Activity.
+                </td>
+                <td>
+                  Profile, results and progress until you run <code>/word-solitaire-forget</code> or
+                  the service ends. Sessions expire after 12 hours. Launch records are removed
+                  after about a day.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          We also keep a truncated SHA-256 hash of the request IP address as a rate-limit key for
+          up to 24 hours. It is not stored with your game data and cannot be used to reconstruct the
+          address.
+        </p>
+        <p>
+          Cloudflare, our hosting and database provider, processes requests and may keep operational
+          logs under its own policies. The game does not add its own request logs or analytics.
+        </p>
+
+        <h2>Cookies and analytics</h2>
+        <p>
+          The game sets <strong>no tracking cookies</strong> and includes <strong>no analytics</strong>
+          — no Cloudflare Web Analytics beacon, no advertising pixel, no fingerprinting. Cloudflare
+          may set a short-lived security cookie at the edge if its bot protection is triggered; the
+          game itself never reads or writes cookies.
+        </p>
+
+        <h2>Discord</h2>
+        <p>
+          The Discord integration is an Activity plus a bot. When you launch it, Discord shares your
+          user id, username and avatar with the app; the bot can see the guild and channel where you
+          launched it. The bot does not read message content, uses no privileged message intents,
+          and only posts game messages: the daily card, your daily result, guild summaries and
+          endless milestones.
+        </p>
+        <p>
+          Results posted to a channel are visible to everyone who can see that channel. They remain
+          in Discord when you use <code>/word-solitaire-forget</code>; the bot does not delete them
+          retroactively.
+        </p>
+
+        <h2>Deleting your data</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Control</th>
+                <th scope="col">Effect</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Clear site data in your browser</td>
+                <td>Deletes the local board, settings and anonymous identifier. Future play starts with a new identifier.</td>
+              </tr>
+              <tr>
+                <td>Web server rows</td>
+                <td>They are keyed to the anonymous hash, not to a person. They expire as described above.</td>
+              </tr>
+              <tr>
+                <td><code>/word-solitaire-forget</code></td>
+                <td>Deletes the Discord profile row, sessions, launch records, daily results, endless progress and milestones.</td>
+              </tr>
+              <tr>
+                <td>Privacy contact</td>
+                <td>Ask for help with a deletion request or report a privacy concern.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Third parties</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Party</th>
+                <th scope="col">Role</th>
+                <th scope="col">What it sees</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Cloudflare</td>
+                <td>Hosting, Workers, D1</td>
+                <td>Requests to the site and the data described above.</td>
+              </tr>
+              <tr>
+                <td>Discord</td>
+                <td>Activity host and bot platform</td>
+                <td>Your Discord identity, the channel context and the messages the bot posts.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          There are no other processors, no advertising networks, no data brokers and no sale of
+          personal data. Fonts are served from this site, not a third-party font CDN.
+        </p>
+
+        <h2>Security</h2>
+        <p>
+          The site uses TLS, hashed session tokens, Ed25519 verification of Discord interactions,
+          rate limits and bounded request bodies. No service is perfectly secure; if you believe
+          you found a problem, contact us before disclosing it publicly.
+        </p>
+
+        <h2>Children</h2>
+        <p>
+          The game is not directed at children under 13. Discord requires users to meet its own
+          minimum age, which is 13 or higher depending on the country. If you are below the age of
+          digital consent where you live, use the game with a parent or guardian.
+        </p>
+
+        <h2>International processing</h2>
+        <p>
+          Cloudflare operates a global network, so your data may be processed or stored in countries
+          other than yours. The database for this game is hosted in Cloudflare's Eastern North
+          America region.
+        </p>
+
+        <h2>Changes</h2>
+        <p>
+          We may update this policy. The effective date and version above change when we do.
+          Continuing to use the game after a change means the updated policy applies.
+        </p>
+
+        <h2>Contact</h2>
+        <p>
+          Privacy questions, deletion help, or security reports: open an issue in the
+          <a href="https://github.com/zarguell/word-solitaire/issues">project repository</a>.
+          For anything sensitive, use the repository's private
+          <a href="https://github.com/zarguell/word-solitaire/security/advisories/new">security advisory form</a>
+          instead of a public issue.
+        </p>
+      </main>
+
+      <footer class="footer">
+        <span>Word Solitaire · an independent project</span>
+        <span class="footer-links">
+          <a href="/privacy/">Privacy</a>
+          <a href="/terms/">Terms</a>
+          <a href="/">Play</a>
+        </span>
+      </footer>
+    </div>
+  </body>
+</html>
