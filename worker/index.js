@@ -592,9 +592,107 @@ async function handleDailyResult(env, identity, now, body) {
 
 /* ---------------------------------------------------------- api: progress */
 
+const MAX_PROGRESS_LEVEL = 100000;
+const MILESTONE_EVERY = 10;
+// At most this many posts per request, so catching up a long offline run cannot
+// turn into a burst of Discord messages.
+const MILESTONE_POST_LIMIT = 3;
+
+function milestoneLevelsBetween(from, to) {
+  const levels = [];
+  const first = Math.floor(from / MILESTONE_EVERY) * MILESTONE_EVERY + MILESTONE_EVERY;
+  for (let level = first; level <= to; level += MILESTONE_EVERY) levels.push(level);
+  return levels;
+}
+
+async function postMilestone(env, identity, level, now) {
+  const channelId = (await resolveChannelForGuild(env, identity.guildId)) || identity.channelId;
+  if (!channelId || !env.DISCORD_BOT_TOKEN) return false;
+  await createMessage(env, channelId, {
+    embeds: [
+      {
+        author: { name: identity.name, icon_url: avatarUrl(identity.discordId, identity.avatar) },
+        title: `Level ${level} cleared`,
+        description: `**${identity.name}** reached **Level ${level}** of the endless climb.`,
+        url: `${SITE_URL}/?mode=endless`,
+        color: 0x2f7fe0,
+        footer: { text: `Milestone every ${MILESTONE_EVERY} levels · ${dateLabel(utcDate(now))}` },
+      },
+    ],
+    components: [playRow("Keep climbing")],
+    allowed_mentions: { parse: [] },
+  });
+  return true;
+}
+
+/**
+ * Post the milestones this write is responsible for.
+ *
+ * `milestones` is an idempotency record of what Discord accepted, not a marker
+ * of intent: a row is written only after the message lands, so a post that
+ * failed (no signal, Discord incident) stays retryable. The candidates are the
+ * tenth levels crossed by this write, or — when the write adds no level, which
+ * is what a client replaying its outbox sends — the most recent tenth level at
+ * or below the account's progress. Retrying only the newest one keeps replays
+ * idempotent and avoids reviving stale announcements; the old order inserted
+ * the row first, so a failed post was lost forever. That is how a milestone
+ * reached on a train never appeared.
+ */
+async function syncMilestones(env, identity, before, top, now) {
+  if (identity.kind !== "discord" || !env.DISCORD_BOT_TOKEN) return [];
+  if (top < MILESTONE_EVERY) return [];
+  const newest = Math.floor(top / MILESTONE_EVERY) * MILESTONE_EVERY;
+  const crossed = milestoneLevelsBetween(before, top);
+  const candidates = crossed.length ? crossed.slice(0, MILESTONE_POST_LIMIT) : [newest];
+
+  let recorded = [];
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT level FROM milestones WHERE player_hash = ? AND level >= ? AND level <= ?",
+    )
+      .bind(identity.playerHash, candidates[0], top)
+      .all();
+    recorded = Array.isArray(rows?.results) ? rows.results.map((row) => Number(row.level)) : [];
+  } catch {
+    return [];
+  }
+  const done = new Set(recorded);
+  const sent = [];
+  for (const level of candidates) {
+    if (done.has(level)) continue;
+    try {
+      if (!(await postMilestone(env, identity, level, now))) continue;
+      await env.DB.prepare("INSERT OR IGNORE INTO milestones (player_hash, level) VALUES (?, ?)")
+        .bind(identity.playerHash, level)
+        .run();
+      sent.push(level);
+    } catch {
+      // A record-write hiccup must not block the remaining milestones.
+    }
+  }
+  return sent;
+}
+
+/**
+ * Record endless progress.
+ *
+ * The client may have cleared several levels with no connection, so a write can
+ * claim a run of levels: `from` is the first level it believes the account has
+ * not recorded, `level` the highest cleared. The server never takes that on
+ * trust for the gaps it owns — the run has to start at the account's next level,
+ * otherwise the device has drifted ahead of the account and is told to resync
+ * (`invalid_level`) instead of having levels invented for it.
+ *
+ * That catch-up is what makes offline play safe: the client keeps every clear in
+ * an outbox, replays the chain when the connection returns, and milestones for
+ * every tenth level inside the chain are posted then.
+ */
 async function handleProgress(env, identity, now, body) {
   const level = Math.floor(Number(body.level));
-  if (!Number.isFinite(level) || level < 1 || level > 100000) return badRequest("invalid_level");
+  if (!Number.isFinite(level) || level < 1 || level > MAX_PROGRESS_LEVEL) return badRequest("invalid_level");
+  // Older clients send only `level`, which is a one-level claim.
+  const from = body.from === undefined ? level : Math.floor(Number(body.from));
+  if (!Number.isFinite(from) || from < 1 || from > level) return badRequest("invalid_level");
 
   const db = env.DB;
   let previous = null;
@@ -607,9 +705,11 @@ async function handleProgress(env, identity, now, body) {
     return unavailable();
   }
   const before = Number(previous?.level ?? 0);
-  if (level > before + 1) return badRequest("invalid_level");
-  if (level <= before) {
-    if (identity.name) {
+  if (from > before + 1) return badRequest("invalid_level");
+
+  const top = Math.max(before, level);
+  if (top === before) {
+    if (identity.name && before > 0) {
       await db
         .prepare(
           "UPDATE progress SET name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE player_hash = ?",
@@ -618,7 +718,16 @@ async function handleProgress(env, identity, now, body) {
         .run()
         .catch(() => {});
     }
-    return json({ ok: true, level: before || level, milestone: false });
+    // Nothing new, but a milestone whose post failed last time is retried here:
+    // clients replay the same write until the server acknowledges it.
+    const milestones = await syncMilestones(env, identity, before, before, now);
+    return json({
+      ok: true,
+      level: before || level,
+      cleared: before,
+      milestone: milestones.length > 0,
+      milestones,
+    });
   }
 
   try {
@@ -630,53 +739,14 @@ async function handleProgress(env, identity, now, body) {
           "discord_id = COALESCE(progress.discord_id, excluded.discord_id), " +
           "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
       )
-      .bind(identity.playerHash, identity.name, level, identity.discordId)
+      .bind(identity.playerHash, identity.name, top, identity.discordId)
       .run();
   } catch {
     return unavailable();
   }
 
-  let milestone = false;
-  if (level >= 10 && level % 10 === 0 && identity.kind === "discord") {
-    try {
-      const seen = await db
-        .prepare("SELECT level FROM milestones WHERE player_hash = ? AND level = ?")
-        .bind(identity.playerHash, level)
-        .first();
-      if (!seen) {
-        await db
-          .prepare("INSERT OR IGNORE INTO milestones (player_hash, level) VALUES (?, ?)")
-          .bind(identity.playerHash, level)
-          .run();
-        const channelId = (await resolveChannelForGuild(env, identity.guildId)) || identity.channelId;
-        if (channelId && env.DISCORD_BOT_TOKEN) {
-          try {
-            await createMessage(env, channelId, {
-              embeds: [
-                {
-                  author: { name: identity.name, icon_url: avatarUrl(identity.discordId, identity.avatar) },
-                  title: `Level ${level} cleared`,
-                  description: `**${identity.name}** reached **Level ${level}** of the endless climb.`,
-                  url: `${SITE_URL}/?mode=endless`,
-                  color: 0x2f7fe0,
-                  footer: { text: `Milestone every 10 levels · ${dateLabel(utcDate(now))}` },
-                },
-              ],
-              components: [playRow("Keep climbing")],
-              allowed_mentions: { parse: [] },
-            });
-            milestone = true;
-          } catch {
-            milestone = false;
-          }
-        }
-      }
-    } catch {
-      milestone = false;
-    }
-  }
-
-  return json({ ok: true, level, milestone });
+  const milestones = await syncMilestones(env, identity, before, top, now);
+  return json({ ok: true, level: top, cleared: top, milestone: milestones.length > 0, milestones });
 }
 
 /**
@@ -1060,7 +1130,11 @@ async function handleApi(request, env, ctx) {
   }
 
   if (pathname === "/api/progress" && request.method === "GET") {
-    const identity = await identityFromRequest(request, env, null);
+    // A web player has no bearer token; its anonymous id is the only key. That
+    // id stays in localStorage on the origin, so a reloaded tab can still read
+    // the climb it recorded instead of trusting a device copy.
+    const playerId = new URL(request.url).searchParams.get("playerId") || "";
+    const identity = await identityFromRequest(request, env, playerId ? { playerId } : null);
     if (!identity) {
       return request.headers.get("authorization") ? json({ error: "unauthorized" }, 401) : badRequest("invalid_player");
     }

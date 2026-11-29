@@ -5,8 +5,10 @@ import { readFileSync } from "node:fs";
 import { CATEGORIES, CATEGORY_BY_ID } from "../public/js/content.js";
 import {
   buildLevel,
+  cachedManifest,
   dailyNumber,
   difficultyFor,
+  loadManifest,
   makeFallback,
   selectCategories,
   CATEGORY_REPEAT_WINDOW,
@@ -133,9 +135,69 @@ test("bad entries fall back instead of throwing", () => {
   assert.equal(level.source, "safe");
   assert.equal(level.mode, "daily");
   assert.equal(level.key, "2030-01-01");
+  // A procedural board is not the day's board, so the client must not report a
+  // result for it as if everyone had played the same deal.
+  assert.equal(level.fromManifest, false);
+  const manifestBoard = buildLevel("daily", "2026-11-28", manifest.daily["2026-11-28"]);
+  assert.equal(manifestBoard.fromManifest, true);
 });
 
 test("seedFor is deterministic per attempt", () => {
   assert.equal(seedFor("endless", 4, 0), seedFor("endless", 4, 0));
   assert.notEqual(seedFor("endless", 4, 0), seedFor("endless", 4, 1));
+});
+
+test("the manifest is cached so an offline reload keeps the same boards", async () => {
+  const data = new Map();
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const previousFetch = globalThis.fetch;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => (data.has(key) ? data.get(key) : null),
+      setItem: (key, value) => data.set(key, String(value)),
+      removeItem: (key) => data.delete(key),
+    },
+  });
+
+  const served = {
+    daily: { "2026-01-02": { s: 11, m: 20, c: ["pets-dogs"] } },
+    endless: { 1: { s: 22, m: 20, c: ["food-italian"] } },
+  };
+  try {
+    globalThis.fetch = async () => ({ ok: true, text: async () => JSON.stringify(served) });
+    assert.equal(cachedManifest(), null);
+    const live = await loadManifest();
+    assert.equal(live.offline, false);
+    assert.deepEqual(live.manifest, served);
+    assert.deepEqual(cachedManifest(), served);
+
+    // Network gone: the cached copy still builds the same boards, which is what
+    // keeps the saved session's fingerprint valid after an offline reload.
+    globalThis.fetch = async () => {
+      throw new Error("offline");
+    };
+    const offline = await loadManifest();
+    assert.equal(offline.offline, true);
+    assert.deepEqual(offline.manifest, served);
+    assert.deepEqual(
+      buildLevel("daily", "2026-01-02", offline.manifest.daily["2026-01-02"]).fingerprint,
+      buildLevel("daily", "2026-01-02", served.daily["2026-01-02"]).fingerprint,
+    );
+
+    // A broken cached copy must not hide a live fetch failure.
+    data.set("ws.manifest.v1", "{not json");
+    let rejected = false;
+    try {
+      const result = await loadManifest();
+      rejected = !result;
+    } catch {
+      rejected = true;
+    }
+    assert.equal(rejected, true);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousStorage) Object.defineProperty(globalThis, "localStorage", previousStorage);
+    else delete globalThis.localStorage;
+  }
 });

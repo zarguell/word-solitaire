@@ -288,53 +288,47 @@ export function listMoves(level, state) {
   return moves;
 }
 
-/** Tap-to-move: the single most useful legal target for an exposed card. */
-export function autoMoveFor(level, state, source) {
-  let cards;
+/**
+ * Cards a tap would pick up from a source, or null when nothing movable is
+ * there. Mirrors what a drag grabs: a waste card is always a lone card, a
+ * tableau card takes the run under it.
+ */
+export function cardsForSource(level, state, source) {
+  if (!source) return null;
   if (source.zone === "waste") {
     const id = state.waste[state.waste.length - 1];
-    if (!id) return null;
-    cards = [{ id, up: true }];
-  } else {
-    const run = getRun(level, state, source.col, source.index);
-    if (!run) return null;
-    cards = run.cards;
+    return id ? [{ id, up: true }] : null;
   }
-
-  const single = cards.length === 1;
-  const lead = meta(level, cards[cards.length - 1].id);
-  if (lead.kind === "word") {
-    const slots = state.foundations.map((f, i) => ({ f, i })).filter((s) => s.f);
-    const matching = slots.find((s) => s.f.categoryId === lead.categoryId);
-    if (matching && canDropToFoundation(level, state, cards, matching.i)) {
-      return { type: "play", from: source, to: { zone: "foundation", slot: matching.i } };
-    }
-  }
-  if (single && lead.kind === "cat") {
-    const empty = state.foundations.findIndex((f) => !f);
-    if (empty >= 0) return { type: "play", from: source, to: { zone: "foundation", slot: empty } };
-  }
-
-  if (!single && cards.some((c) => cardKind(level, c.id) === "cat")) return null;
-
-  for (let to = 0; to < state.tableau.length; to += 1) {
-    if (source.zone === "tableau" && to === source.col) continue;
-    if (!state.tableau[to].length) continue;
-    if (canDropToTableau(level, state, cards, to)) {
-      return { type: "play", from: source, to: { zone: "tableau", col: to } };
-    }
-  }
-
-  // A freed column is a legal target for any word run. Prefer an existing
-  // same-category stack, but fall back to the empty column when there is none.
-  for (let to = 0; to < state.tableau.length; to += 1) {
-    if (source.zone === "tableau" && to === source.col) continue;
-    if (state.tableau[to].length) continue;
-    if (canDropToTableau(level, state, cards, to)) {
-      return { type: "play", from: source, to: { zone: "tableau", col: to } };
-    }
+  if (source.zone === "tableau") {
+    return getRun(level, state, source.col, source.index)?.cards ?? null;
   }
   return null;
+}
+
+/**
+ * Every legal destination for a grabbed run, in foundation-then-column order.
+ *
+ * The UI needs the complete list, not a single best guess: a tap selects a card
+ * and the player has to pick a destination, so the game never plays the answer
+ * for them. `listMoves` cannot be reused for this because the solver prunes
+ * equivalent empty-column targets, while a player may pick any of them.
+ */
+export function targetsFor(level, state, source) {
+  const cards = cardsForSource(level, state, source);
+  if (!cards) return [];
+  const targets = [];
+  for (let slot = 0; slot < state.foundations.length; slot += 1) {
+    if (canDropToFoundation(level, state, cards, slot)) {
+      targets.push({ zone: "foundation", slot });
+    }
+  }
+  for (let col = 0; col < state.tableau.length; col += 1) {
+    if (source.zone === "tableau" && col === source.col) continue;
+    if (canDropToTableau(level, state, cards, col)) {
+      targets.push({ zone: "tableau", col });
+    }
+  }
+  return targets;
 }
 
 function moveScore(level, state, move) {

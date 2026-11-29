@@ -24,8 +24,9 @@ solver in the test suite.
 The board has four empty foundation slots, a waste/stock row and four or five
 tableau columns.
 
-- A **category card** (gold border, crown badge, theme tab) is dragged from the
-  tableau or waste to an empty foundation slot. That opens the category at 0 of N.
+- A **category card** (gold border, crown badge, theme tab) is dragged, or tapped
+  and then tapped onto a destination, from the tableau or waste to an empty
+  foundation slot. That opens the category at 0 of N.
 - **Word cards** are dragged onto the open category whose words they belong to.
   At N of N the category clears and the slot frees up. A wrong drop is free: the
   card shakes and snaps back. A grabbed face-up card takes every face-up card
@@ -37,8 +38,10 @@ tableau columns.
   tooltip, and the card plays like a text card.
 - A column that loses its last exposed card flips the next face-down card for
   free.
-- Tapping a card auto-moves it to the best target. Tapping the stock draws; an
-  empty stock recycles the waste for one move.
+- Tapping a card picks it up; tapping a slot or column sends it there. The game
+  never picks a destination for you, so a tap is a decision, not an answer.
+  Dragging works the same way. Tapping the stock draws; an empty stock recycles
+  the waste for one move.
 - Clear every category before the moves run out. Undo and hints have a
   per-board budget.
 
@@ -62,7 +65,7 @@ the window failing outright.
 | Daily card | 00:05 UTC: each enabled channel gets the daily embed + Play button. |
 | Daily summary | 23:55 UTC: each enabled channel gets that guild's results (players, solves, top five). |
 | Player record | On a daily finish, the bot posts (or edits) the player's result card in the channel where the Activity was launched. |
-| Milestones | Every 10th cleared endless level posts to the guild's configured channel. |
+| Milestones | Every 10th cleared endless level posts to the guild's configured channel, including one reached offline once the client syncs. |
 | Commands | `/word-solitaire-setup` (Manage Server), `/word-solitaire-stats`, `/word-solitaire-forget`. |
 
 Web players keep playing anonymously (local id, no Discord account) and are
@@ -75,8 +78,8 @@ counted in the global daily totals. Only Discord players get channel posts.
 | Game engine | `public/js/engine.js` | Pure reducer: `applyMove` returns a new state, plus an A* solver for precomputation. No DOM. |
 | Level builder | `public/js/level.js` | Seeded PRNG, category selection, dealing, solvable-by-construction fallback. |
 | Content bank | `public/js/content.js` | 60+ categories in 13 themes, 4-6 words each, stable ids. |
-| Picture cards | `public/js/icons.js`, `public/icons/twemoji/`, `public/icon-qc/` | 4,009 vendored Twemoji SVGs (CC BY 4.0); 288 of 307 words mapped (19 duplicates/ambiguous words stay text), but only 30% of mapped cards render the icon. `/icon-qc/` lists every mapping, same-category duplicate icons and coverage. |
-| UI | `public/js/app.js`, `public/styles.css` | Vanilla ES modules, pointer drag + tap-to-move, local save. |
+| Picture cards | `public/js/icons.js`, `public/js/icon-cache.js`, `public/icons/twemoji/`, `public/icon-qc/` | 394 vendored Twemoji SVGs (CC BY 4.0); 390 words mapped across the 139 categories, and 30% of mapped cards render the icon. Icons are fetched once and cached as data URIs, so a card shows its word rather than a blank face until the bytes are local. `/icon-qc/` lists every mapping, same-category duplicate icons and coverage. |
+| UI | `public/js/app.js`, `public/styles.css` | Vanilla ES modules, pointer drag + tap-to-select, local save and sync outbox. |
 | Activity auth | `public/js/discord.js` + `public/vendor/embedded-app-sdk.js` | Discord SDK handshake, code exchange, session token. |
 | Level manifest | `public/data/levels.json` | 1,096 dailies + 500 endless levels, every natural board solver-checked. |
 | Worker | `worker/index.js` | API, interactions, OAuth exchange, bot posts, cron. |
@@ -222,7 +225,16 @@ Discord client
 | `POST /api/interactions` | Discord interactions (PING, launch, setup, stats, forget, Play button) |
 | `POST /api/token` | OAuth code exchange → session token |
 | `POST /api/daily/result` | Record a daily result; post/edit the player card |
-| `POST /api/progress` | Record endless progress; milestone every 10 levels |
+| `GET /api/progress` | Read the caller's climb, by session token or `?playerId=` |
+| `POST /api/progress` | Record endless progress, including a chain replayed after a dead spot; milestone every 10 levels |
+
+`POST /api/progress` takes `{ level, from? }`. `level` is the highest cleared
+level; `from` is the first level of the run this device is claiming (an offline
+climb sends several at once). The Worker requires the run to start at the
+account's next level, advances to `level`, and posts every tenth level inside
+the run. A missing `from` is a one-level claim, which is what older clients sent.
+The run itself is still asserted by the client, so server-side replay
+verification remains the integrity gap noted below.
 
 ## Level pipeline
 
@@ -261,11 +273,52 @@ using most of the budget; the endless tiers should be checked against the same
 data after launch. The current audit flags the late endless budgets as much
 tighter than the daily (6 moves of slack vs 9, on a larger 6-category board).
 
+## Offline and weak connections
+
+The game is playable when the network is not. Three caches and one outbox keep
+the board complete and the account in step:
+
+| Piece | What it does | Cost |
+| --- | --- | --- |
+| Manifest cache | `/data/levels.json` is stored after the first load; an offline reload builds the same boards instead of falling back to procedural ones. | ~200 KB of `localStorage` |
+| Full level save | The built level for each mode is stored beside its session, so a reload mid-level restores the exact board even if the manifest is missing, rebuilt, or a deploy behind. The fingerprint must still match. | 10-30 KB per mode |
+| Icon cache | Each Twemoji SVG is fetched once and kept as a data URI; cards render the word until the icon is local, then swap. No card is ever blank. | ~1.5 KB per icon, capped at 260 entries |
+| Sync outbox | Progress and daily writes are appended to a persisted outbox before the network is tried, retried on reconnect, on visibility change, on the 30-second tick and on page close (`keepalive`), and removed only when the Worker answers. | one merged entry per mode/day |
+
+Preloading is deliberately small. On an idle tick the client builds the current
+endless level, the next three, and today's daily, and warms only their picture
+icons: roughly 40-60 tiny static SVG requests, no server work beyond cached
+assets and no solver cost in the browser. Warming a whole manifest would mean
+thousands of files for boards that may never be played.
+
+Sync is last-writer-wins per field, with the account as the durable copy:
+
+- **Server ahead** (new device, cleared storage): the client adopts the account's
+  climb instead of starting over.
+- **Local ahead** (played through a dead spot): the client sends the missing run
+  of levels in one write, starting at the account's next level, and the Worker
+  posts any milestone inside that run. A run that would skip levels the account
+  never recorded is refused so the client resyncs rather than inventing them.
+- **Both at the same level**: nothing moves; a replay is idempotent because both
+  writes upsert.
+
+A cleared level whose write has not landed yet shows as `not synced yet` on the
+home screen, and the result sheet says the score is saved on the device. If
+`localStorage` is unavailable at all (private mode, full quota), the game says so
+rather than pretending the climb is durable.
+
+What this cannot recover: a clear made with no connection, with storage
+unavailable, and with the page closed before either the outbox write or a
+`keepalive` delivery succeeds. Nothing on the server can know about a level it
+was never told about; the outbox and the reconnect flush shrink that window to
+the moment the game is closed.
+
 ## Persistence and privacy
 
-- The client stores the current board, undo history (capped), endless progress
-  and daily state in `localStorage`. Sessions are keyed by a board fingerprint,
-  so a rebuilt manifest cannot restore a mismatched board.
+- The client stores the current board, undo history (capped), endless progress,
+  daily state, the level manifest, a capped icon cache and the sync outbox in
+  `localStorage`. Sessions and levels are keyed by a board fingerprint, so a
+  rebuilt manifest cannot restore a mismatched board.
 - Web identities are anonymous UUIDs hashed before storage. Discord identities
   are the Discord user id, username and avatar. The worker stores no IP
   addresses, emails or OAuth tokens.
@@ -309,6 +362,8 @@ tighter than the daily (6 moves of slack vs 9, on a larger 6-category board).
   integrity gap: result/progress values are client-asserted).
 - A web identity secret so an anonymous player id is an ownership proof, not
   just a write capability.
-- A service worker for offline reloads.
-- More picture-card mappings and optional alternate icon sets (the vendored
-  Twemoji corpus is already deployed in full).
+- A service worker for the app shell itself (boards and icons already replay
+  from cache; the HTML/CSS/JS still need a network load).
+- More picture-card mappings and optional alternate icon sets. The pruned
+  corpus only ships the 390 icons the content bank maps; adding a word means
+  vendoring one more file.

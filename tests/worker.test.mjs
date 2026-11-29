@@ -517,3 +517,235 @@ test("progress can be read back for a signed-in player", async () => {
   // The client plays the next uncleared level.
   assert.equal(data.level, 11);
 });
+
+/* ------------------------------------------------- progress catch-up */
+
+function progressDb(state) {
+  return {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              if (sql.includes("FROM sessions")) {
+                return {
+                  discord_id: "318894381551845388",
+                  guild_id: "g1",
+                  channel_id: "c1",
+                  expires_at: Date.now() + 60000,
+                  username: "chuckieeeee",
+                  avatar: null,
+                };
+              }
+              if (sql.includes("FROM progress")) return state.level ? { level: state.level } : null;
+              if (sql.includes("FROM channels")) return null;
+              return null;
+            },
+            async all() {
+              if (sql.includes("FROM milestones")) {
+                const [, from, to] = args;
+                return {
+                  results: [...state.milestones]
+                    .filter((level) => level >= Number(from) && level <= Number(to))
+                    .map((level) => ({ level })),
+                };
+              }
+              return { results: [] };
+            },
+            async run() {
+              if (sql.includes("INSERT INTO progress")) state.level = Number(args[2]);
+              if (sql.includes("INTO milestones")) state.milestones.add(Number(args[1]));
+              return { success: true };
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+function progressRequest(body) {
+  return new Request("https://word-solitaire.sechostlab.com/api/progress", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${"a".repeat(64)}` },
+    body: JSON.stringify({ name: "Birder", ...body }),
+  });
+}
+
+const PROGRESS_ENV = { DISCORD_BOT_TOKEN: "bot-token", DISCORD_API_BASE: "https://discord.invalid/api/v10" };
+
+test("a climb played through a dead spot is repaired after reconnect", async () => {
+  // Reported case: the account last recorded level 17, the device cleared up to
+  // 22 with no signal. The client replays the missing tail (18..22) in one
+  // write, the account moves to 22, and the level-20 milestone that was reached
+  // in the dead spot is posted now instead of being lost.
+  const state = { level: 17, milestones: new Set() };
+  const messages = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    messages.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+    return new Response(JSON.stringify({ id: "1" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const response = await worker.fetch(
+      progressRequest({ level: 22, from: 18 }),
+      { ...PROGRESS_ENV, DB: progressDb(state) },
+      {},
+    );
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.level, 22);
+    assert.deepEqual(data.milestones, [20]);
+    assert.equal(state.level, 22);
+    assert.ok(state.milestones.has(20));
+    assert.equal(messages.length, 1);
+    assert.match(messages[0].body.embeds[0].title, /Level 20/);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("replaying a chain the account already has does not move it backwards", async () => {
+  const state = { level: 22, milestones: new Set([20]) };
+  const response = await worker.fetch(
+    progressRequest({ level: 20, from: 18 }),
+    { ...PROGRESS_ENV, DB: progressDb(state) },
+    {},
+  );
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.level, 22);
+  assert.equal(state.level, 22);
+});
+
+test("a chain that starts past the account's next level is refused", async () => {
+  // `from` above before+1 means this device cleared levels the account never
+  // recorded. The client resyncs instead of the server inventing progress.
+  const state = { level: 10, milestones: new Set() };
+  const response = await worker.fetch(
+    progressRequest({ level: 21, from: 13 }),
+    { ...PROGRESS_ENV, DB: progressDb(state) },
+    {},
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "invalid_level");
+  assert.equal(state.level, 10);
+});
+
+test("a milestone whose post failed is retried by the next write", async () => {
+  const state = { level: 19, milestones: new Set() };
+  const previousFetch = globalThis.fetch;
+  let fail = true;
+  const messages = [];
+  globalThis.fetch = async (url, init = {}) => {
+    if (fail) throw new Error("discord_unreachable");
+    messages.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+    return new Response(JSON.stringify({ id: "2" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const first = await worker.fetch(
+      progressRequest({ level: 20, from: 20 }),
+      { ...PROGRESS_ENV, DB: progressDb(state) },
+      {},
+    );
+    assert.equal(first.status, 200);
+    assert.deepEqual((await first.json()).milestones, []);
+    assert.equal(state.level, 20, "the level is still recorded");
+    assert.equal(state.milestones.size, 0, "a failed post is not marked as delivered");
+
+    fail = false;
+    // The client replays the same write until the server acknowledges it; the
+    // equal-level path is where the missed milestone is picked up.
+    const second = await worker.fetch(
+      progressRequest({ level: 20, from: 20 }),
+      { ...PROGRESS_ENV, DB: progressDb(state) },
+      {},
+    );
+    assert.equal(second.status, 200);
+    assert.deepEqual((await second.json()).milestones, [20]);
+    assert.ok(state.milestones.has(20));
+    assert.equal(messages.length, 1);
+
+    // Delivered once only: another replay posts nothing.
+    const third = await worker.fetch(
+      progressRequest({ level: 20, from: 20 }),
+      { ...PROGRESS_ENV, DB: progressDb(state) },
+      {},
+    );
+    assert.deepEqual((await third.json()).milestones, []);
+    assert.equal(messages.length, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("a stale milestone is not revived by a later write", async () => {
+  // The account is at 100 with the 100 milestone delivered. An older missing
+  // row (level 60) must not turn a routine replay into a stale announcement.
+  const state = { level: 100, milestones: new Set([100]) };
+  const previousFetch = globalThis.fetch;
+  const messages = [];
+  globalThis.fetch = async (url, init = {}) => {
+    messages.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+    return new Response(JSON.stringify({ id: "3" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const response = await worker.fetch(
+      progressRequest({ level: 100, from: 100 }),
+      { ...PROGRESS_ENV, DB: progressDb(state) },
+      {},
+    );
+    const data = await response.json();
+    assert.equal(data.level, 100);
+    assert.deepEqual(data.milestones, []);
+    assert.equal(messages.length, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("a web player can read the climb it recorded, by anonymous id", async () => {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              calls.push({ sql, args });
+              if (sql.includes("FROM progress")) return { level: 7 };
+              return null;
+            },
+            async all() {
+              return { results: [] };
+            },
+            async run() {
+              return { success: true };
+            },
+          };
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(
+    new Request(
+      "https://word-solitaire.sechostlab.com/api/progress?playerId=00000000-0000-4000-8000-000000000000",
+      { method: "GET" },
+    ),
+    { DB: db },
+    {},
+  );
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.cleared, 7);
+  assert.equal(data.level, 8);
+});
